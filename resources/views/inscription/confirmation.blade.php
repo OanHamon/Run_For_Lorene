@@ -70,6 +70,12 @@
                 @endif
             </ul>
 
+            @if ($commande->inscriptions->isNotEmpty() && ($retrait = $evenement?->retraitEnClair()))
+                <p class="mt-6 rounded-2xl bg-vert-clair px-4 py-3 text-sm text-vert">
+                    <span class="font-bold">Retrait des bracelets et t-shirts</span><br>{{ $retrait }}.
+                </p>
+            @endif
+
             @if ($incompletes->isNotEmpty())
                 <div class="mt-6 rounded-2xl border-2 border-moutarde bg-moutarde/15 px-4 py-3 text-sm text-vert-sombre" role="alert">
                     <p class="font-bold">Pas de départ sans ces documents, à remplir dès maintenant depuis ton espace :</p>

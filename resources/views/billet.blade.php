@@ -15,6 +15,9 @@
                 <x-track.empreinte :code="$jeton" class="w-full" libelle="Ton empreinte : le billet à présenter au retrait des dossards" />
             </div>
             <p class="mt-3 text-sm text-vert-sombre">Au retrait, montre ton empreinte : le ou la bénévole la scanne. Monte la luminosité de ton écran.</p>
+            @if ($retrait = $inscription->evenement->retraitEnClair())
+                <p class="mx-auto mt-3 max-w-sm rounded-2xl bg-vert-clair px-4 py-3 text-sm text-vert">Retrait des bracelets et t-shirts : {{ $retrait }}.</p>
+            @endif
 
             <details class="mx-auto mt-4 max-w-sm text-sm">
                 <summary class="cursor-pointer text-gris-texte">Le scan ne passe pas ? Afficher le QR code</summary>

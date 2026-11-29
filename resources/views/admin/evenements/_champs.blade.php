@@ -11,5 +11,15 @@
         </select>
     </x-admin.champ>
     <x-admin.champ name="ouverture" label="Ouverture des inscriptions" type="datetime-local" :value="$evenement->ouverture?->format('Y-m-d\TH:i')" required />
-    <x-admin.champ name="fermeture" label="Fermeture des inscriptions" type="datetime-local" :value="$evenement->fermeture?->format('Y-m-d\TH:i')" required />
+    <x-admin.champ name="fermeture" label="Fermeture des inscriptions" type="datetime-local" :value="$evenement->fermeture?->format('Y-m-d\TH:i')" required aide="Chaque course peut avoir ses propres dates, dans cette période (fiche de la course)." />
 </div>
+
+<fieldset class="mt-6 border-t border-bordure pt-6">
+    <legend class="mb-1 font-display text-vert">Retrait des bracelets et t-shirts</legend>
+    <p class="mb-4 text-xs text-gris-texte">Affiché sur la confirmation, l'email et le billet. Laisse vide tant que ce n'est pas fixé.</p>
+    <div class="grid gap-5 sm:grid-cols-2">
+        <x-admin.champ name="retrait_debut" label="Début" type="datetime-local" :value="$evenement->retrait_debut?->format('Y-m-d\TH:i')" />
+        <x-admin.champ name="retrait_fin" label="Fin (facultatif)" type="datetime-local" :value="$evenement->retrait_fin?->format('Y-m-d\TH:i')" />
+        <x-admin.champ name="retrait_lieu" label="Lieu (facultatif)" :value="$evenement->retrait_lieu" maxlength="255" class="sm:col-span-2" placeholder="Ex : au village de l'événement" />
+    </div>
+</fieldset>

@@ -63,6 +63,10 @@ class CommandeConfirmee extends Notification implements ShouldQueue
             }
         }
 
+        if ($retrait = $commande->inscriptions->first()?->evenement?->retraitEnClair()) {
+            $mail->line("Retrait des bracelets et t-shirts : {$retrait}.");
+        }
+
         if ($commande->don) {
             $mail->line('Et merci pour ton don de '.Format::euros($commande->don->montant).' !');
         }

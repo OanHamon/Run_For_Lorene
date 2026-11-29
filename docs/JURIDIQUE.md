@@ -188,6 +188,12 @@ un compte : un adolescent peut s'inscrire seul et payer.
    un âge minimum (15 ans pour consentir seul au traitement de ses données en ligne, en France) ?
 3. Mineur venu sans adulte le jour J : à régler dans le règlement ou à la plateforme ?
 4. Le droit à l'image d'un mineur : qui l'accorde (voir section 9) ?
+5. Réunion de novembre 2026 : l'association envisage finalement une autorisation parentale. Sous
+   quelle forme (texte versionné accepté en ligne par le représentant légal, avec son nom, ou
+   document signé à déposer) et pour quels âges (tous les moins de 18 ans le jour J) ? Rien n'est
+   codé avant la réponse.
+6. Les textes de confidentialité (politique de protection des données, mentions des formulaires)
+   doivent être relus et validés par un juriste avant l'ouverture des inscriptions.
 
 ---
 

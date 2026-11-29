@@ -169,8 +169,8 @@ Héritages traduits en une table par entité, la table fille partageant la clé 
 - `participant (#id_user*, sexe, date_naissance, email_contact, adresse, code_postal, ville, pays, id_responsable*)`
 - `admin (#id_user*, niveau_acces)`
 - `benevole (#id_user*, poste, disponibilites)`
-- `evenement (#id_evenement, nom, date_evenement, ouverture, fermeture, statut)`
-- `course (#id_course, nom, distance, heure_depart, age_min, age_max, quota, dossard_debut, dossard_fin, id_evenement*)`
+- `evenement (#id_evenement, nom, date_evenement, ouverture, fermeture, retrait_debut, retrait_fin, retrait_lieu, statut)`
+- `course (#id_course, nom, distance, heure_depart, age_min, age_max, quota, dossard_debut, dossard_fin, ouverture, fermeture, parcours_pdf, id_evenement*)` : `ouverture` et `fermeture` facultatives, comprises dans la période de l'événement (vides = celles de l'événement)
 - `tarif (#id_tarif, libelle, montant, valide_du, valide_au, age_min, age_max, id_course*)`
 - `option_evenement (#id_option, libelle, prix, id_evenement*)`
 - `declinaison (#id_declinaison, libelle, stock, id_option*)`
@@ -356,6 +356,20 @@ Consignes pour Claude Code :
 - Écrire les tests des règles métier en même temps que le code (Pest ou PHPUnit), en priorité sur les statuts, les dossards et les webhooks.
 - Ne jamais mettre de clé Stripe ou Brevo dans le code : fichier `.env`, et `.env.example` documenté.
 - Signaler toute règle absente de ce document plutôt que de l'inventer.
+
+## Évolutions après la réunion de novembre 2026
+
+Retours de l'association sur la démo. Lots à faire dans cet ordre ; chacun est validé avant d'être codé.
+
+| Lot | Contenu | État |
+| --- | --- | --- |
+| A. Courses | Parcours en PDF par course (page événement, choix de l'épreuve) ; dates d'inscription propres à chaque course ; date, heure et lieu du retrait des bracelets et t-shirts sur l'événement (confirmation, emails, billet) ; règlement affiché dans le tunnel, à faire défiler jusqu'en bas avant de pouvoir l'accepter | Fait |
+| B. Parcours individuel sans compte | Épreuve → Infos → Documents → T-shirt → Don → Récap → Paiement → Confirmation. Pas de compte avant de payer : le compte (mot de passe) est proposé sur la confirmation et dans l'email. Email, téléphone, date de naissance et adresse obligatoires. Email déjà associé à un compte : « tu as déjà un compte, connecte-toi ». Sans compte, tout souci de dossier se règle par email (lien) | À faire |
+| C. T-shirt | Inclus par défaut, désactivable : épreuve à 10 € avec t-shirt, 5 € sans ; taille, visuel et rappel du retrait | À faire |
+| D. Groupes | Responsable qui crée son compte et son groupe, ajoute les participants (coordonnées, course) ; chacun reçoit un email pour ses documents ; suivi de l'avancement ; paiement par chacun ou centralisé (pas de lien de paiement envoyé) ; nom et logo du groupe sur le justificatif | À cadrer |
+| E. Page vitrine | Photos, textes et règlement à jour ; partenaires (logo et lien) et visuels gérés dans l'admin | Après la réunion de validation |
+
+Autorisation parentale des mineurs : demandée en réunion alors que le spec dit « pas d'autorisation parentale ». Rien n'est codé tant que l'association n'a pas tranché (forme, âges concernés) ; voir `docs/JURIDIQUE.md`, section 5. Les textes de confidentialité sont à faire valider par un juriste.
 
 ## Points ouverts
 

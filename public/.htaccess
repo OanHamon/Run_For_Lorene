@@ -1,3 +1,8 @@
+# Modules JavaScript (.mjs, worker de pdf.js pour le règlement du tunnel) : sans ce type, le navigateur refuse de les charger.
+<IfModule mod_mime.c>
+    AddType text/javascript .mjs
+</IfModule>
+
 <IfModule mod_rewrite.c>
     <IfModule mod_negotiation.c>
         Options -MultiViews -Indexes

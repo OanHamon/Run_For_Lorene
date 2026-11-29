@@ -184,7 +184,15 @@ class EvenementController extends Controller
             'fermeture' => ['required', 'date', 'after:ouverture', ...($lendemain ? ["before:{$lendemain}"] : [])],
             // Un nouvel événement n'a encore ni course ni tarif : il naît en brouillon (ou clôturé).
             'statut' => ['required', 'in:'.implode(',', array_keys(self::STATUTS)), ...($evenement ? [] : ['not_in:'.Evenement::PUBLIE])],
+            // Retrait des bracelets et t-shirts : facultatif tant qu'il n'est pas fixé.
+            'retrait_debut' => ['nullable', 'date', 'required_with:retrait_fin,retrait_lieu', ...($lendemain ? ["before:{$lendemain}"] : [])],
+            'retrait_fin' => ['nullable', 'date', 'after:retrait_debut', ...($lendemain ? ["before:{$lendemain}"] : [])],
+            'retrait_lieu' => ['nullable', 'string', 'max:255'],
         ], [
+            'retrait_debut.required_with' => 'Indique quand commence le retrait.',
+            'retrait_debut.before' => "Le retrait doit avoir lieu au plus tard le jour de l'événement.",
+            'retrait_fin.before' => "Le retrait doit finir au plus tard le jour de l'événement.",
+            'retrait_fin.after' => 'La fin du retrait doit venir après son début.',
             'statut.not_in' => 'Crée l\'événement en brouillon, ajoute ses courses et leurs tarifs, puis publie-le.',
             'date_evenement.after_or_equal' => "La date de l'événement ne peut pas être dans le passé.",
             'fermeture.before' => "Les inscriptions doivent fermer au plus tard le jour de l'événement.",

@@ -2,6 +2,7 @@
 
 namespace App\Services\Admin;
 
+use App\Models\Course;
 use App\Models\Evenement;
 use App\Models\TexteLegal;
 use Illuminate\Support\Facades\DB;
@@ -34,13 +35,27 @@ class DupliquerEvenement
                 'date_evenement' => $source->date_evenement->copy()->addYear(),
                 'ouverture' => $source->ouverture->copy()->addYear(),
                 'fermeture' => $source->fermeture->copy()->addYear(),
+                'retrait_debut' => $source->retrait_debut?->copy()->addYear(),
+                'retrait_fin' => $source->retrait_fin?->copy()->addYear(),
+                'retrait_lieu' => $source->retrait_lieu,
                 'statut' => Evenement::BROUILLON,
             ]);
 
             foreach ($source->courses as $course) {
-                $nouvelle = $copie->courses()->create($course->only([
-                    'nom', 'couleur', 'distance', 'heure_depart', 'age_min', 'age_max', 'quota', 'dossard_debut', 'dossard_fin',
-                ]));
+                $nouvelle = $copie->courses()->create([
+                    ...$course->only([
+                        'nom', 'couleur', 'distance', 'heure_depart', 'age_min', 'age_max', 'quota', 'dossard_debut', 'dossard_fin',
+                    ]),
+                    'ouverture' => $course->ouverture?->copy()->addYear(),
+                    'fermeture' => $course->fermeture?->copy()->addYear(),
+                ]);
+
+                // Le parcours change souvent d'une année sur l'autre, mais on garde le plan comme point de départ.
+                if ($course->aUnParcours()) {
+                    $chemin = Course::cheminParcours($nouvelle);
+                    Storage::disk('local')->copy($course->parcours_pdf, $chemin);
+                    $nouvelle->update(['parcours_pdf' => $chemin]);
+                }
 
                 foreach ($course->tarifs as $tarif) {
                     $nouvelle->tarifs()->create([

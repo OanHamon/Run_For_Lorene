@@ -77,6 +77,7 @@ function affirmations(): array
 function documentsRemplis(): array
 {
     return [
+        'reglementLu' => true,
         'accepteReglement' => true,
         'accepteDecharge' => true,
         'accepteRgpd' => true,

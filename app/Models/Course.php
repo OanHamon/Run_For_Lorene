@@ -6,6 +6,8 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 
 class Course extends Model
 {
@@ -19,6 +21,7 @@ class Course extends Model
     protected $fillable = [
         'nom',
         'couleur',
+        'parcours_pdf',
         'distance',
         'heure_depart',
         'age_min',
@@ -26,8 +29,54 @@ class Course extends Model
         'quota',
         'dossard_debut',
         'dossard_fin',
+        'ouverture',
+        'fermeture',
         'id_evenement',
     ];
+
+    protected function casts(): array
+    {
+        return [
+            'ouverture' => 'datetime',
+            'fermeture' => 'datetime',
+        ];
+    }
+
+    /** Ouverture effective des inscriptions : celle de la course, à défaut celle de l'événement. */
+    public function ouvertureEffective(): Carbon
+    {
+        return $this->ouverture ?? $this->evenement->ouverture;
+    }
+
+    public function fermetureEffective(): Carbon
+    {
+        return $this->fermeture ?? $this->evenement->fermeture;
+    }
+
+    /** Événement ouvert aux inscriptions et date du jour dans la période propre à la course. */
+    public function inscriptionsOuvertes(): bool
+    {
+        return $this->evenement->inscriptionsOuvertes()
+            && now()->between($this->ouvertureEffective(), $this->fermetureEffective());
+    }
+
+    /** Pas encore ouverte (l'événement l'est peut-être déjà). */
+    public function pasEncoreOuverte(): bool
+    {
+        return now()->lt($this->ouvertureEffective());
+    }
+
+    /** Emplacement d'un nouveau PDF de parcours : nom unique, pour qu'aucun navigateur ne garde l'ancien plan en cache. */
+    public static function cheminParcours(self $course): string
+    {
+        return "parcours/evenement-{$course->id_evenement}/course-{$course->id_course}-".Str::lower(Str::random(8)).'.pdf';
+    }
+
+    /** Le PDF de parcours a-t-il été déposé (et est-il bien sur le disque) ? */
+    public function aUnParcours(): bool
+    {
+        return $this->parcours_pdf !== null && Storage::disk('local')->exists($this->parcours_pdf);
+    }
 
     public function evenement(): BelongsTo
     {

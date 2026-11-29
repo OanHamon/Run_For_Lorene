@@ -29,6 +29,14 @@ class Eligibilite
             return "Cette épreuve n'appartient pas à l'événement.";
         }
 
+        // Dates propres à la course (à défaut, celles de l'événement, déjà vérifiées ci-dessus).
+        $course->setRelation('evenement', $evenement);
+        if (! $course->inscriptionsOuvertes()) {
+            return $course->pasEncoreOuverte()
+                ? "Les inscriptions à {$course->nom} ouvrent le {$course->ouvertureEffective()->translatedFormat('j F \à G\hi')}."
+                : "Les inscriptions à {$course->nom} sont closes.";
+        }
+
         $age = $participant->ageAu($evenement->date_evenement);
 
         if (! $course->accepteAge($age)) {

@@ -1,3 +1,5 @@
+import "./lecteur-pdf";
+
 /*
  * Formulaires à envoi unique (paiement) : un double-clic ouvrirait deux sessions de paiement.
  * Au premier envoi, le bouton est désactivé et indique l'attente. Au retour par le bouton

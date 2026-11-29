@@ -198,7 +198,7 @@ test('les consentements obligatoires bloquent la suite, le droit à l\'image est
         ->set(documentsRemplis())
         ->call('dechargeSuivant')
         ->assertSet('volet', 'conditions')
-        ->set(['accepteReglement' => true, 'accepteRgpd' => false])
+        ->set(['reglementLu' => true, 'accepteReglement' => true, 'accepteRgpd' => false])
         ->call('conditionsSuivant')
         ->assertHasErrors(['accepteRgpd'])
         ->assertSet('volet', 'conditions');

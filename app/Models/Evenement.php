@@ -29,6 +29,9 @@ class Evenement extends Model
         'date_evenement',
         'ouverture',
         'fermeture',
+        'retrait_debut',
+        'retrait_fin',
+        'retrait_lieu',
         'statut',
     ];
 
@@ -39,6 +42,8 @@ class Evenement extends Model
             'ouverture' => 'datetime',
             'fermeture' => 'datetime',
             'documents_purges_le' => 'datetime',
+            'retrait_debut' => 'datetime',
+            'retrait_fin' => 'datetime',
         ];
     }
 
@@ -70,6 +75,29 @@ class Evenement extends Model
     public function inscriptionsOuvertes(): bool
     {
         return $this->statut === self::PUBLIE && now()->between($this->ouverture, $this->fermeture);
+    }
+
+    /**
+     * Retrait des bracelets et t-shirts en une phrase (confirmation, email, billet), null s'il
+     * n'est pas encore réglé. « Le vendredi 2 avril de 14h à 19h, au Village · Parc de… »
+     */
+    public function retraitEnClair(): ?string
+    {
+        if (! $this->retrait_debut) {
+            return null;
+        }
+
+        $debut = $this->retrait_debut;
+        $fin = $this->retrait_fin;
+        $heure = fn ($d) => $d->minute === 0 ? $d->format('G\\h') : $d->format('G\\hi');
+
+        $quand = match (true) {
+            $fin === null => 'Le '.$debut->translatedFormat('l j F').' à partir de '.$heure($debut),
+            $fin->isSameDay($debut) => 'Le '.$debut->translatedFormat('l j F').' de '.$heure($debut).' à '.$heure($fin),
+            default => 'Du '.$debut->translatedFormat('l j F').' '.$heure($debut).' au '.$fin->translatedFormat('l j F').' '.$heure($fin),
+        };
+
+        return $this->retrait_lieu ? "{$quand}, {$this->retrait_lieu}" : $quand;
     }
 
     public function courses(): HasMany

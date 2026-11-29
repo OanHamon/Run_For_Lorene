@@ -81,7 +81,10 @@
     </table>
 
     <div class="consignes">
-        <div class="titre" style="font-size: 13pt; margin-bottom: 1.5mm;">Le jour J, au retrait des dossards</div>
+        <div class="titre" style="font-size: 13pt; margin-bottom: 1.5mm;">Au retrait des dossards</div>
+        @if ($retrait = $inscription->evenement->retraitEnClair())
+            <div style="margin-bottom: 2mm;"><strong>Bracelets et t-shirts :</strong> {{ $retrait }}.</div>
+        @endif
         <table>
             <tr><td style="width: 7mm;"><div class="num">1</div></td><td>Présente ce billet, imprimé ou sur ton téléphone.</td></tr>
             <tr><td><div class="num">2</div></td><td>Un ou une bénévole scanne ton empreinte. Si elle ne passe pas, il ou elle scanne le QR code de secours.</td></tr>

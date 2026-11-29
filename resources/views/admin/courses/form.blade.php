@@ -21,7 +21,7 @@
     </x-admin.titre>
 
     <div class="grid gap-6 xl:grid-cols-5">
-        <form method="POST" action="{{ $nouvelle ? route('admin.courses.store', $evenement) : route('admin.courses.update', $course) }}" class="rfl-carte p-6 xl:col-span-3">
+        <form method="POST" action="{{ $nouvelle ? route('admin.courses.store', $evenement) : route('admin.courses.update', $course) }}" enctype="multipart/form-data" class="rfl-carte p-6 xl:col-span-3">
             @csrf
             @unless ($nouvelle) @method('PUT') @endunless
             <fieldset @disabled(! $peutModifier)>
@@ -37,6 +37,34 @@
                     <x-admin.champ name="dossard_debut" label="Premier dossard" type="number" min="1" :value="$course->dossard_debut" />
                     <x-admin.champ name="dossard_fin" label="Dernier dossard" type="number" min="1" :value="$course->dossard_fin" aide="Attribués dans l'ordre à la validation. Au moins autant de numéros que de places." />
                 </div>
+            </fieldset>
+
+            <fieldset @disabled(! $peutModifier) class="mt-6 border-t border-bordure pt-6">
+                <legend class="mb-1 font-display text-vert">Inscriptions à cette course</legend>
+                <p class="mb-4 text-xs text-gris-texte">
+                    Laisse vide pour suivre l'événement : du {{ $evenement->ouverture->format('d/m/Y H:i') }} au {{ $evenement->fermeture->format('d/m/Y H:i') }}.
+                </p>
+                <div class="grid gap-4 sm:grid-cols-2">
+                    <x-admin.champ name="ouverture" label="Ouverture (facultatif)" type="datetime-local" :value="$course->ouverture?->format('Y-m-d\TH:i')"
+                        :min="$evenement->ouverture->format('Y-m-d\TH:i')" :max="$evenement->fermeture->format('Y-m-d\TH:i')" />
+                    <x-admin.champ name="fermeture" label="Fermeture (facultatif)" type="datetime-local" :value="$course->fermeture?->format('Y-m-d\TH:i')"
+                        :min="$evenement->ouverture->format('Y-m-d\TH:i')" :max="$evenement->fermeture->format('Y-m-d\TH:i')" />
+                </div>
+            </fieldset>
+
+            <fieldset @disabled(! $peutModifier) class="mt-6 border-t border-bordure pt-6">
+                <legend class="mb-1 font-display text-vert">Parcours</legend>
+                <p class="mb-4 text-xs text-gris-texte">Le plan en PDF (10 Mo maximum), proposé sur la page de l'événement et au choix de l'épreuve.</p>
+                @if ($course->aUnParcours())
+                    <p class="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+                        <a href="{{ route('parcours.show', $course) }}" target="_blank" rel="noopener" class="rfl-lien">Voir le parcours actuel (PDF)</a>
+                        <label class="inline-flex items-center gap-2 text-vert-sombre">
+                            <input type="checkbox" name="retirer_parcours" value="1" class="h-4 w-4 rounded border-bordure text-vert focus:ring-vert">
+                            Retirer le PDF
+                        </label>
+                    </p>
+                @endif
+                <x-admin.champ name="parcours" :label="$course->aUnParcours() ? 'Remplacer par un nouveau PDF' : 'Fichier PDF'" type="file" accept="application/pdf,.pdf" />
             </fieldset>
             @if (! $nouvelle && ($avertissement = $course->avertissementDossards()))
                 <p class="mt-4 rfl-alerte text-sm" role="status">{{ $avertissement }}</p>

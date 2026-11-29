@@ -132,6 +132,9 @@
                                 <td class="px-6 py-4 max-md:col-span-2 max-md:p-0">
                                     <p class="font-display text-lg text-vert">{{ $course->nom }}</p>
                                     @if ($course->distance)<p class="text-gris-texte">{{ rtrim(rtrim(number_format((float) $course->distance, 2, ',', ''), '0'), ',') }} km</p>@endif
+                                    @if ($course->aUnParcours())
+                                        <a href="{{ route('parcours.show', $course) }}" target="_blank" rel="noopener" class="rfl-lien text-sm">Voir le parcours (PDF)</a>
+                                    @endif
                                 </td>
                                 <td class="px-6 py-4 text-vert-sombre max-md:p-0"><span class="text-gris-texte md:hidden">Départ </span>{{ \Illuminate\Support\Carbon::parse($course->heure_depart)->format('G\hi') }}</td>
                                 <td class="px-6 py-4 text-vert-sombre max-md:p-0">{{ $public }}</td>
@@ -150,8 +153,12 @@
                                 <td class="px-6 py-4 text-right max-md:col-span-2 max-md:p-0 max-md:pt-3 max-md:text-left">
                                     @if ($complet)
                                         <span class="inline-block rounded-full bg-bordure px-5 py-2 font-display text-sm text-gris-texte">Complet</span>
-                                    @elseif ($ouvert)
+                                    @elseif ($ouvert && $course->inscriptionsOuvertes())
                                         <a href="{{ route('inscription.tunnel') }}" class="rfl-btn px-5 py-2 text-sm">Choisir</a>
+                                    @elseif ($ouvert && $course->pasEncoreOuverte())
+                                        <span class="text-sm text-gris-texte">Ouvre le {{ $course->ouvertureEffective()->translatedFormat('j F') }}</span>
+                                    @elseif ($ouvert)
+                                        <span class="inline-block rounded-full bg-bordure px-5 py-2 font-display text-sm text-gris-texte">Inscriptions closes</span>
                                     @endif
                                 </td>
                             </tr>

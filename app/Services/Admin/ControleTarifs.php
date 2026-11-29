@@ -59,10 +59,10 @@ class ControleTarifs
      */
     public function trous(Course $course): Collection
     {
-        $evenement = $course->evenement;
+        // Période d'inscription de la course (à défaut, celle de l'événement).
         // Seuls les jours à venir comptent : un trou passé ne bloque plus personne.
-        $debut = $evenement->ouverture->copy()->startOfDay()->max(today());
-        $fin = $evenement->fermeture->copy()->startOfDay();
+        $debut = $course->ouvertureEffective()->copy()->startOfDay()->max(today());
+        $fin = $course->fermetureEffective()->copy()->startOfDay();
         [$cMin, $cMax] = self::ages($course->age_min, $course->age_max);
 
         $tarifs = $course->tarifs()->get()->map(fn (Tarif $t) => [

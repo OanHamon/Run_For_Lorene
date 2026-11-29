@@ -39,6 +39,7 @@ class InscriptionValidee extends Notification implements ShouldQueue
             ->line(($moi ? 'Ton dossier est complet : ton inscription' : "Le dossier de {$inscription->participant->user->prenom} est complet : son inscription")." est validée ({$course}).")
             ->line($inscription->dossard ? "Numéro de dossard : {$inscription->dossard}." : "Le numéro de dossard sera communiqué par l'association.")
             ->line('Ton billet, à présenter au retrait des dossards, est joint à cet email (PDF, à imprimer ou à garder sur ton téléphone). Tu peux aussi [l\'ouvrir en plein écran]('.Billet::url($inscription).').')
+            ->lineIf((bool) ($retrait = $inscription->evenement->retraitEnClair()), "Retrait des bracelets et t-shirts : {$retrait}.")
             ->action($lien['active'] ? 'Voir mon espace' : 'Créer mon mot de passe', $lien['url'])
             ->salutation("À très vite sur la ligne de départ,\nL'équipe Run For Lorène");
 

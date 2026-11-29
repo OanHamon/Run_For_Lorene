@@ -55,7 +55,7 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
 
     /** Champs de l'étape Documents, propres à chaque participant. */
     private const CHAMPS_DOCUMENTS = [
-        'accepteReglement', 'accepteDecharge', 'accepteRgpd', 'accepteImage',
+        'accepteReglement', 'reglementLu', 'accepteDecharge', 'accepteRgpd', 'accepteImage',
         'reponsesDecharge', 'reponsesSante', 'attestationSante', 'volet',
     ];
 
@@ -89,6 +89,9 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
     public string $volet = 'decharge';
 
     public bool $accepteReglement = false;
+
+    /** Règlement défilé jusqu'en bas (ou ouvert en entier) : condition pour pouvoir l'accepter. */
+    public bool $reglementLu = false;
 
     public bool $accepteDecharge = false;
 
@@ -326,8 +329,10 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
         return $this->evenement->courses()->orderBy('heure_depart')->get()
             ->filter(fn (Course $c) => $c->accepteAge($age))
             ->map(function (Course $course) use ($age) {
+                $course->setRelation('evenement', $this->evenement);
                 $restantes = $course->placesRestantes();
                 $tarif = $course->tarifPour($age);
+                $ouverte = $course->inscriptionsOuvertes();
 
                 return (object) [
                     'id' => $course->id_course,
@@ -338,6 +343,12 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
                     'complet' => $restantes !== null && $restantes <= 0,
                     'restantes' => $restantes,
                     'peuDePlaces' => $restantes !== null && $restantes > 0 && ($restantes <= 10 || $restantes / max($course->quota, 1) < 0.2),
+                    // Dates propres à la course : pas encore ouverte (on dit quand) ou déjà close.
+                    'ouverte' => $ouverte,
+                    'etatDates' => $ouverte ? null : ($course->pasEncoreOuverte()
+                        ? 'Ouvre le '.$course->ouvertureEffective()->translatedFormat('j F')
+                        : 'Inscriptions closes'),
+                    'parcours' => $course->aUnParcours() ? route('parcours.show', $course) : null,
                 ];
             })
             ->values();
@@ -494,6 +505,7 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
         $types = $inscription->typesConsentis();
 
         $this->accepteReglement = in_array('reglement', $types, true);
+        $this->reglementLu = $this->accepteReglement;
         $this->accepteDecharge = in_array('decharge', $types, true);
         $this->accepteRgpd = in_array('rgpd', $types, true);
         $this->accepteImage = app(Consentements::class)->dernierDroitImage($inscription) ?? false;
@@ -928,9 +940,11 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
         $inscription = $this->inscriptionEnCours();
 
         $this->validate([
+            'reglementLu' => 'accepted',
             'accepteReglement' => 'accepted',
             'accepteRgpd' => 'accepted',
         ], [
+            'reglementLu.accepted' => "Fais défiler le règlement jusqu'en bas avant de l'accepter.",
             'accepteReglement.accepted' => 'Il faut accepter le règlement pour continuer.',
             'accepteRgpd.accepted' => 'Il faut accepter le traitement des données pour continuer.',
         ]);
@@ -1205,7 +1219,8 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
         @else
             <div class="space-y-3" role="radiogroup" aria-label="Épreuves">
                 @foreach ($this->courses as $course)
-                    @php($indisponible = $course->complet || $course->prix === null)
+                    @php($indisponible = $course->complet || $course->prix === null || ! $course->ouverte)
+                    <div wire:key="course-{{ $course->id }}">
                     <button type="button"
                         role="radio"
                         aria-checked="{{ $courseId === $course->id ? 'true' : 'false' }}"
@@ -1222,11 +1237,17 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
                             </div>
                             @if ($course->complet)
                                 <span class="shrink-0 rounded-full bg-bordure px-3 py-1 text-sm font-bold text-gris-texte">Complet</span>
+                            @elseif ($course->etatDates)
+                                <span class="shrink-0 rounded-full bg-bordure px-3 py-1 text-sm font-bold text-gris-texte">{{ $course->etatDates }}</span>
                             @elseif ($course->peuDePlaces)
                                 <span class="shrink-0 rounded-full bg-moutarde/20 px-3 py-1 text-sm font-bold text-vert-sombre">Plus que {{ $course->restantes }} {{ $course->restantes > 1 ? 'places' : 'place' }}</span>
                             @endif
                         </div>
                     </button>
+                    @if ($course->parcours)
+                        <a href="{{ $course->parcours }}" target="_blank" rel="noopener" class="mt-1 ml-4 inline-block rfl-lien text-sm">Voir le parcours {{ $course->nom }} (PDF)</a>
+                    @endif
+                    </div>
                 @endforeach
             </div>
         @endif
@@ -1301,9 +1322,27 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
 
             <div class="space-y-4">
                 <div>
-                    <label class="flex items-start gap-3 text-sm text-vert-sombre">
-                        <input wire:model.live="accepteReglement" type="checkbox" class="mt-0.5 h-5 w-5 shrink-0 rounded border-bordure text-vert focus:ring-vert">
-                        <span>J'ai lu et j'accepte le <a href="{{ route('textes.show', 'reglement') }}" target="_blank" rel="noopener" class="rfl-lien underline">règlement de l'événement</a> <span class="text-gris-texte">(obligatoire)</span></span>
+                    {{-- Le règlement s'affiche dans le panneau : la case ne s'active qu'une fois arrivé en bas
+                         (ou après l'avoir ouvert en entier dans un nouvel onglet, pour les lecteurs d'écran). --}}
+                    <p class="mb-2 text-sm font-bold text-vert-sombre">Le règlement de l'événement</p>
+                    <div wire:ignore x-data="lecteurPdf(@js(route('textes.show', 'reglement')), @js($reglementLu))" x-on:reglement-lu="$wire.set('reglementLu', true)">
+                        <div x-ref="defilement" x-on:scroll.throttle.150ms="verifier()" tabindex="0" aria-label="Règlement de l'événement, à faire défiler"
+                            class="max-h-80 overflow-y-auto rounded-2xl bg-fond p-2 ring-1 ring-bordure focus-visible:outline-2 focus-visible:outline-vert">
+                            <p x-show="etat === 'chargement'" class="px-3 py-8 text-center text-sm text-gris-texte">Chargement du règlement…</p>
+                            <p x-show="etat === 'erreur'" x-cloak class="px-3 py-6 text-center text-sm text-vert-sombre">Le règlement ne s'affiche pas ici : ouvre-le avec le lien ci-dessous.</p>
+                            <div x-ref="pages" class="space-y-2"></div>
+                        </div>
+                        <p class="mt-2 flex flex-wrap items-center justify-between gap-2 text-sm">
+                            <span x-show="! lu" class="text-gris-texte">Fais défiler jusqu'en bas pour pouvoir l'accepter.</span>
+                            <span x-show="lu" x-cloak class="text-vert">Règlement lu jusqu'au bout.</span>
+                            <a href="{{ route('textes.show', 'reglement') }}" target="_blank" rel="noopener" x-on:click="marquerLu()" class="rfl-lien">Ouvrir en PDF</a>
+                        </p>
+                    </div>
+                    @error('reglementLu') <p class="rfl-erreur">{{ $message }}</p> @enderror
+
+                    <label @class(['mt-3 flex items-start gap-3 text-sm text-vert-sombre', 'opacity-50' => ! $reglementLu])>
+                        <input wire:model.live="accepteReglement" type="checkbox" @disabled(! $reglementLu) class="mt-0.5 h-5 w-5 shrink-0 rounded border-bordure text-vert focus:ring-vert">
+                        <span>J'ai lu et j'accepte le règlement de l'événement <span class="text-gris-texte">(obligatoire)</span></span>
                     </label>
                     @error('accepteReglement') <p class="rfl-erreur">{{ $message }}</p> @enderror
                 </div>

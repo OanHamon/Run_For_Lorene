@@ -12,6 +12,7 @@ use App\Services\Admin\Journal;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
 use Illuminate\View\View;
@@ -29,6 +30,7 @@ class CourseController extends Controller
     public function store(Request $request, Evenement $evenement): RedirectResponse
     {
         $course = $evenement->courses()->create($this->valider($request, $evenement));
+        $this->enregistrerParcours($request, $course);
         $this->journal->noter('course.creation', $course, ['nom' => $course->nom]);
 
         return redirect()->route('admin.courses.edit', $course)->with('statut', 'Course créée. Ajoute maintenant son tarif.');
@@ -43,8 +45,8 @@ class CourseController extends Controller
         $premier = $trous->first();
         $nouveauTarif = new Tarif([
             'libelle' => $course->tarifs->isEmpty() ? 'Plein tarif' : null,
-            'valide_du' => $premier?->du ?? $course->evenement->ouverture->copy()->startOfDay(),
-            'valide_au' => $premier?->au ?? $course->evenement->fermeture->copy()->startOfDay(),
+            'valide_du' => $premier?->du ?? $course->ouvertureEffective()->copy()->startOfDay(),
+            'valide_au' => $premier?->au ?? $course->fermetureEffective()->copy()->startOfDay(),
             'age_min' => $premier && $premier->age_min > 0 ? $premier->age_min : null,
             'age_max' => $premier && $premier->age_max < ControleTarifs::AGE_MAX ? $premier->age_max : null,
         ]);
@@ -65,6 +67,10 @@ class CourseController extends Controller
         $modifs = $course->getDirty();
         $course->save();
 
+        if ($parcours = $this->enregistrerParcours($request, $course)) {
+            $modifs['parcours_pdf'] = $parcours;
+        }
+
         if ($modifs) {
             $this->journal->noter('course.modification', $course, array_map(fn ($v) => (string) $v, $modifs));
         }
@@ -83,9 +89,41 @@ class CourseController extends Controller
             $course->delete();
         });
 
+        if ($course->parcours_pdf) {
+            Storage::disk('local')->delete($course->parcours_pdf);
+        }
+
         $this->journal->noter('course.suppression', $course, ['nom' => $course->nom]);
 
         return redirect()->route('admin.evenements.show', [$course->id_evenement, 'onglet' => 'courses'])->with('statut', 'Course supprimée.');
+    }
+
+    /**
+     * PDF du parcours : nouveau fichier (l'ancien est effacé) ou retrait demandé.
+     *
+     * @return string|null ce qui a changé, pour le journal
+     */
+    private function enregistrerParcours(Request $request, Course $course): ?string
+    {
+        $ancien = $course->parcours_pdf;
+
+        if ($request->hasFile('parcours')) {
+            $chemin = Course::cheminParcours($course);
+            Storage::disk('local')->putFileAs(dirname($chemin), $request->file('parcours'), basename($chemin));
+            $course->update(['parcours_pdf' => $chemin]);
+            $changement = 'nouveau PDF';
+        } elseif ($request->boolean('retirer_parcours') && $ancien) {
+            $course->update(['parcours_pdf' => null]);
+            $changement = 'PDF retiré';
+        } else {
+            return null;
+        }
+
+        if ($ancien) {
+            Storage::disk('local')->delete($ancien);
+        }
+
+        return $changement;
     }
 
     private function inscriptions(Course $course)
@@ -106,7 +144,18 @@ class CourseController extends Controller
             'quota' => ['nullable', 'integer', 'min:1', 'max:65535'],
             'dossard_debut' => ['nullable', 'required_with:dossard_fin', 'integer', 'min:1', 'max:65535'],
             'dossard_fin' => ['nullable', 'required_with:dossard_debut', 'integer', 'min:1', 'max:65535', 'gte:dossard_debut'],
+            // Dates propres à la course : vides, on garde celles de l'événement ; sinon, dans sa période.
+            'ouverture' => ['nullable', 'date', 'after_or_equal:'.$evenement->ouverture->format('Y-m-d H:i'), 'before:'.$evenement->fermeture->format('Y-m-d H:i')],
+            'fermeture' => ['nullable', 'date', 'before_or_equal:'.$evenement->fermeture->format('Y-m-d H:i'), 'after:'.$evenement->ouverture->format('Y-m-d H:i'), Rule::when($request->filled('ouverture'), 'after:ouverture')],
+            'parcours' => ['nullable', 'file', 'mimes:pdf', 'max:10240'],
+            'retirer_parcours' => ['nullable', 'boolean'],
         ], [
+            'ouverture.after_or_equal' => "La course ne peut pas ouvrir avant l'événement ({$evenement->ouverture->format('d/m/Y H:i')}).",
+            'ouverture.before' => "La course doit ouvrir avant la fermeture de l'événement ({$evenement->fermeture->format('d/m/Y H:i')}).",
+            'fermeture.before_or_equal' => "La course ne peut pas fermer après l'événement ({$evenement->fermeture->format('d/m/Y H:i')}).",
+            'fermeture.after' => "La fermeture doit venir après l'ouverture.",
+            'parcours.mimes' => 'Le parcours doit être un fichier PDF.',
+            'parcours.max' => 'Le PDF du parcours ne doit pas dépasser 10 Mo.',
             'age_max.gte' => "L'âge maximum doit être supérieur ou égal à l'âge minimum.",
             'couleur.*' => 'Choisis la couleur de la course.',
             'dossard_fin.gte' => 'Le dernier dossard doit être supérieur ou égal au premier.',
@@ -158,6 +207,11 @@ class CourseController extends Controller
                 $v->errors()->add('dossard_debut', 'Des dossards déjà attribués sortent de cette plage : élargis-la plutôt.');
             }
         })->validate();
+
+        // Le fichier est enregistré à part ; des dates vides reviennent à celles de l'événement.
+        unset($donnees['parcours'], $donnees['retirer_parcours']);
+        $donnees['ouverture'] ??= null;
+        $donnees['fermeture'] ??= null;
 
         return $donnees;
     }

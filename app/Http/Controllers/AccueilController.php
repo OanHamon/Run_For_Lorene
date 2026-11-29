@@ -15,7 +15,8 @@ class AccueilController extends Controller
         return view('site.evenement', [
             'evenement' => $evenement,
             'ouvert' => $evenement?->inscriptionsOuvertes() ?? false,
-            'courses' => $evenement?->courses()->with('tarifs')->orderBy('heure_depart')->get() ?? collect(),
+            'courses' => $evenement?->courses()->with('tarifs')->orderBy('heure_depart')->get()
+                ->each->setRelation('evenement', $evenement) ?? collect(),
         ]);
     }
 }
