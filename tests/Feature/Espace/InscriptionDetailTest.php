@@ -27,12 +27,13 @@ function panier(array $personnes, Course $course, bool $commander = true)
 
     foreach ($personnes as [$choix, $prenom, $naissance]) {
         $tunnel->call('ajouterParticipant')
+            ->call('choisirCourse', $course->id_course)
+            ->call('epreuveSuivant')
             ->call('choisirParticipant', $choix)
+            ->set(coordonnees())
             ->set('prenom', $prenom)
             ->set('dateNaissance', $naissance)
             ->call('participantSuivant')
-            ->call('choisirCourse', $course->id_course)
-            ->call('epreuveSuivant')
             ->remplirDocuments();
     }
 

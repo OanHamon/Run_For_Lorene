@@ -4,6 +4,7 @@ namespace App\Notifications;
 
 use App\Models\Commande;
 use App\Models\Inscription;
+use App\Support\Activation;
 use App\Support\Billet;
 use App\Support\Format;
 use Illuminate\Bus\Queueable;
@@ -71,8 +72,14 @@ class CommandeConfirmee extends Notification implements ShouldQueue
             $mail->line('Et merci pour ton don de '.Format::euros($commande->don->montant).' !');
         }
 
+        // Inscription sans compte : le lien mène d'abord au choix du mot de passe, puis à l'espace.
+        $lien = Activation::lienEspace($notifiable, route('espace', absolute: false));
+        if (! $lien['active']) {
+            $mail->line('Pour retrouver ton inscription et ton billet à tout moment, crée ton compte : il ne te reste qu\'à choisir un mot de passe.');
+        }
+
         return $mail
-            ->action('Voir mon espace', route('espace'))
+            ->action($lien['active'] ? 'Voir mon espace' : 'Créer mon mot de passe', $lien['url'])
             ->salutation($donSeul ? "Merci pour ton soutien,\nL'équipe Run For Lorène" : "À très vite sur la ligne de départ,\nL'équipe Run For Lorène");
     }
 }

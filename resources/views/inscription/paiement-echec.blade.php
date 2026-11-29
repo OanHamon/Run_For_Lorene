@@ -40,7 +40,9 @@
             </p>
 
             <div class="mt-8 flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-end">
-                <a href="{{ route('espace') }}" class="text-sm rfl-lien text-center">Aller à mon espace</a>
+                @auth
+                    <a href="{{ route('espace') }}" class="text-sm rfl-lien text-center">Aller à mon espace</a>
+                @endauth
                 <a href="{{ route('inscription.tunnel') }}" class="rfl-btn w-full sm:w-auto">Reprendre mon inscription</a>
             </div>
         @endif

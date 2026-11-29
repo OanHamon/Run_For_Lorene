@@ -87,6 +87,12 @@ function documentsRemplis(): array
     ];
 }
 
+/** Coordonnées obligatoires de « Tes infos » (téléphone et adresse), pour ->set(). */
+function coordonnees(): array
+{
+    return ['telephone' => '06 12 34 56 78', 'adresse' => '1 rue des Lilas', 'codePostal' => '44000', 'ville' => 'Nantes'];
+}
+
 /** Remplit et valide chaque volet de l'étape Documents : décharge, santé (mineur), conditions. */
 Testable::macro('remplirDocuments', function () {
     $this->set(documentsRemplis())->call('dechargeSuivant');

@@ -2,6 +2,9 @@
     $euros = fn ($m) => number_format((float) $m, fmod((float) $m, 1.0) == 0.0 ? 0 : 2, ',', ' ').' €';
     $incompletes = $commande->inscriptions->where('statut', \App\Models\Inscription::DOSSIER_INCOMPLET);
     $evenement = $commande->inscriptions->first()?->evenement;
+    // Inscription sans compte : pas encore de mot de passe, on propose de le choisir (lien d'activation).
+    $sansMotDePasse = $commande->user->mot_de_passe === null;
+    $lienCompte = $sansMotDePasse ? \App\Support\Activation::url($commande->user, route('espace', absolute: false)) : route('espace');
 @endphp
 
 <x-tunnel-shell :title="($enAttente ? 'Paiement en cours' : 'Confirmation').' · Run For Lorène'">
@@ -18,16 +21,18 @@
             {{-- Annoncé une seule fois au lecteur d'écran, pas à chaque rechargement. --}}
             <h1 class="font-display text-2xl text-vert" @if ($essai === 0) role="status" @endif>On confirme ton paiement…</h1>
             <p class="mt-3 text-sm text-gris-texte">Cela ne prend que quelques secondes. Cette page se met à jour toute seule.</p>
-            <p class="mt-6 text-xs text-gris-texte">Si rien ne bouge d'ici une minute, retrouve ta commande dans <a href="{{ route('espace') }}" class="rfl-lien">ton espace</a>.</p>
+            <p class="mt-6 text-xs text-gris-texte">Si rien ne bouge d'ici une minute, pas d'inquiétude : tu recevras un email dès que le paiement sera confirmé.</p>
         </div>
     @elseif ($enAttente)
         <div class="py-2" role="status">
             <h1 class="font-display text-2xl text-vert">Ton paiement est en cours de vérification</h1>
             <p class="mt-3 text-sm text-gris-texte">La confirmation prend plus de temps que d'habitude. Rien n'est perdu : si ton paiement a abouti, ton inscription sera validée dès qu'on aura la réponse de la banque, et tu recevras un email.</p>
-            <p class="mt-3 text-sm text-gris-texte">Ne repaie pas : ta commande est gardée dans ton espace.</p>
+            <p class="mt-3 text-sm text-gris-texte">Ne repaie pas : ta commande est bien gardée.</p>
             <div class="mt-8 flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <a href="{{ route('inscription.confirmation', $commande) }}" class="rfl-lien">Vérifier à nouveau</a>
-                <a href="{{ route('espace') }}" class="rfl-btn">Aller à mon espace</a>
+                @unless ($sansMotDePasse)
+                    <a href="{{ route('espace') }}" class="rfl-btn">Aller à mon espace</a>
+                @endunless
             </div>
         </div>
     @elseif ($commande->statut === \App\Models\Commande::PAYEE)
@@ -87,14 +92,24 @@
                 </div>
             @endif
 
+            @if ($sansMotDePasse)
+                <div class="mt-6 rounded-2xl bg-vert-clair px-4 py-4 text-sm text-vert">
+                    <p class="font-display text-lg">Crée ton mot de passe</p>
+                    <p class="mt-1 text-vert-sombre">Ton compte est prêt avec {{ $commande->user->email }}. Choisis un mot de passe pour retrouver ton inscription, ton billet et tes documents quand tu veux. Le lien est aussi dans ton email.</p>
+                    <a href="{{ $lienCompte }}" class="mt-3 inline-block rfl-btn px-5 py-2.5">Créer mon mot de passe</a>
+                </div>
+            @endif
+
             <div class="mt-8 flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <a href="{{ route('inscription.tunnel', ['nouveau' => 1]) }}" class="rfl-lien">{{ $commande->inscriptions->isEmpty() ? 'M\'inscrire à la course' : 'Inscrire une autre personne' }}</a>
-                <a href="{{ route('espace') }}" class="rfl-btn">Aller à mon espace</a>
+                @unless ($sansMotDePasse)
+                    <a href="{{ route('espace') }}" class="rfl-btn">Aller à mon espace</a>
+                @endunless
             </div>
         </div>
     @else
         <h1 class="font-display text-2xl text-vert">Commande introuvable</h1>
-        <p class="mt-3 text-sm text-gris-texte">Cette commande n'est plus active. Retrouve tes inscriptions dans ton espace.</p>
-        <div class="mt-8"><a href="{{ route('espace') }}" class="rfl-btn">Mon espace</a></div>
+        <p class="mt-3 text-sm text-gris-texte">Cette commande n'est plus active.</p>
+        <div class="mt-8"><a href="{{ route('inscription.tunnel') }}" class="rfl-btn">Reprendre mon inscription</a></div>
     @endif
 </x-tunnel-shell>

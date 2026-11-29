@@ -120,12 +120,13 @@ test("une course pas encore ouverte, ou déjà close, ne se choisit pas alors qu
 
     $this->actingAs($participant->user);
     Volt::test('inscription.tunnel')
+        ->call('choisirCourse', $this->course->id_course)
+        ->call('epreuveSuivant')
         ->call('choisirParticipant', 'moi')
+        ->set(coordonnees())
         ->set('prenom', $participant->user->prenom)
         ->set('dateNaissance', '1990-05-01')
         ->call('participantSuivant')
-        ->call('choisirCourse', $this->course->id_course)
-        ->call('epreuveSuivant')
         ->assertHasErrors('courseId')
         ->assertSet('etape', 'epreuve');
 });
@@ -176,12 +177,13 @@ test('le règlement doit être lu jusqu\'en bas avant de pouvoir être accepté'
     $this->actingAs(User::factory()->create());
 
     Volt::test('inscription.tunnel')
+        ->call('choisirCourse', $this->course->id_course)
+        ->call('epreuveSuivant')
         ->call('choisirParticipant', 'moi')
+        ->set(coordonnees())
         ->set('prenom', 'Lou')
         ->set('dateNaissance', '1990-05-01')
         ->call('participantSuivant')
-        ->call('choisirCourse', $this->course->id_course)
-        ->call('epreuveSuivant')
         ->set(documentsRemplis())
         ->call('dechargeSuivant')
         ->assertSet('volet', 'conditions')

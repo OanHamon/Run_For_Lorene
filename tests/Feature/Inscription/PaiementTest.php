@@ -36,11 +36,12 @@ function commandeEnAttente(User $user, Course $course): array
     test()->actingAs($user);
 
     $tunnel = Volt::test('inscription.tunnel')
-        ->call('choisirParticipant', 'moi')
-        ->set('dateNaissance', '1985-06-01')
-        ->call('participantSuivant')
         ->call('choisirCourse', $course->id_course)
         ->call('epreuveSuivant')
+        ->call('choisirParticipant', 'moi')
+        ->set(coordonnees())
+        ->set('dateNaissance', '1985-06-01')
+        ->call('participantSuivant')
         ->remplirDocuments()
         ->call('donPasser')
         ->call('payer')
@@ -337,12 +338,13 @@ test('deux participants du panier sur la dernière place : la commande est refus
     $tunnel = Volt::test('inscription.tunnel');
     foreach ([['moi', 'Sam', '1985-06-01'], ['nouveau', 'Lou', '2015-01-01']] as [$choix, $prenom, $naissance]) {
         $tunnel->call('ajouterParticipant')
+            ->call('choisirCourse', $this->marche->id_course)
+            ->call('epreuveSuivant')
             ->call('choisirParticipant', $choix)
+            ->set(coordonnees())
             ->set('prenom', $prenom)
             ->set('dateNaissance', $naissance)
             ->call('participantSuivant')
-            ->call('choisirCourse', $this->marche->id_course)
-            ->call('epreuveSuivant')
             ->remplirDocuments();
     }
 

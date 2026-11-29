@@ -42,7 +42,9 @@ Route::get('dev/track', fn () => app()->isLocal() ? view('dev.track') : abort(40
 Route::get('dev/qr', [DevQrController::class, 'index'])->name('dev.qr');
 Route::post('dev/qr/verifier', [DevQrController::class, 'verifier'])->middleware('throttle:60,1')->name('dev.qr.verifier');
 
-Route::middleware(['auth', 'verified'])->group(function () {
+// Paiement et confirmation : ouverts sans compte (inscription sans compte, novembre 2026). Le
+// contrôleur vérifie que la commande appartient au compte connecté ou à la personne de la visite.
+Route::middleware('throttle:60,1')->group(function () {
     Route::post('inscription/commande/{commande}/paiement', [PaiementController::class, 'payer'])
         ->middleware('throttle:10,1')
         ->name('inscription.payer');
@@ -54,6 +56,9 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::post('paiement/simulation/{paiement}/{issue}', [PaiementController::class, 'simuler'])
         ->whereIn('issue', ['reussi', 'echec', 'abandon'])
         ->name('paiement.simuler');
+});
+
+Route::middleware(['auth', 'verified'])->group(function () {
 
     Route::get('espace', EspaceController::class)->name('espace');
     Volt::route('espace/inscriptions/{inscription}', 'espace.inscription')->name('espace.inscription');

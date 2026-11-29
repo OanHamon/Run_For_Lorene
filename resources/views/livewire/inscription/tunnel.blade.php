@@ -14,11 +14,13 @@ use App\Services\Inscriptions\PasserCommande;
 use App\Services\Inscriptions\Questionnaires;
 use App\Services\Paiement\AbandonnerCommande;
 use App\Services\Paiement\DemarrerPaiement;
+use App\Support\PayeurTunnel;
 use App\Support\Telephone;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Computed;
@@ -29,14 +31,19 @@ use Livewire\Volt\Component;
 /*
  * Tunnel d'inscription (écrans 02 à 09), en panneaux sans rechargement.
  *
- * Ordre : Compte → Participant → Épreuve → Documents → Don → Récap → Paiement.
+ * Ordre (retours de l'association, novembre 2026) : Épreuve → Tes infos → Documents → Don
+ * → Récap → Paiement. Pas de compte à créer avant de s'inscrire : à « Tes infos », la personne
+ * qui inscrit donne son email, et le tunnel lui crée un compte sans mot de passe, retenu pour
+ * la visite (App\Support\PayeurTunnel). Elle choisit son mot de passe après le paiement.
+ * Un email qui a déjà un compte : « connecte-toi » (identification, puis retour ici).
+ * Le don seul (sans inscription) passe toujours par l'identification (reçu fiscal).
+ *
  * L'étape Documents se fait en volets : décharge, questionnaire de santé (mineurs seulement),
  * puis conditions (règlement, RGPD, droit à l'image). Tout est exigé avant de payer.
- * Le compte et la date de naissance sont connus avant de proposer les épreuves, pour ne
- * montrer que celles ouvertes à l'âge du participant (âge au jour de l'événement).
+ * L'âge (au jour de l'événement) est vérifié pour l'épreuve choisie dès « Tes infos ».
  *
  * Tout est enregistré côté serveur à chaque « Continuer » : le panier est l'ensemble des
- * inscriptions en brouillon des participants dont le compte est responsable (lui-même et
+ * inscriptions en brouillon des participants dont le payeur est responsable (lui-même et
  * ses participants gérés). Le don, qui appartient à la commande, est gardé en session.
  *
  * Inscription d'une traite : le récapitulatif mène directement au paiement. Une commande
@@ -45,13 +52,15 @@ use Livewire\Volt\Component;
  */
 new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lorène'])] class extends Component {
     public const ETAPES = [
-        'compte' => [1, 'Compte'],
-        'participant' => [2, 'Participant'],
-        'epreuve' => [3, 'Épreuve'],
-        'documents' => [4, 'Documents'],
-        'don' => [5, 'Don'],
-        'recap' => [6, 'Récapitulatif'],
+        'epreuve' => [1, 'Épreuve'],
+        'participant' => [2, 'Tes infos'],
+        'documents' => [3, 'Documents'],
+        'don' => [4, 'Don'],
+        'recap' => [5, 'Récapitulatif'],
     ];
+
+    /** Le paiement (chez Stripe) est la dernière étape. */
+    public const NB_ETAPES = 6;
 
     /** Champs de l'étape Documents, propres à chaque participant. */
     private const CHAMPS_DOCUMENTS = [
@@ -61,7 +70,7 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
 
     /** Changée seulement par les actions du serveur : sinon on pourrait sauter une étape. */
     #[Locked]
-    public string $etape = 'compte';
+    public string $etape = 'epreuve';
 
     /** 'avant' ou 'arriere' : sens de glissement du panneau. */
     public string $sens = 'avant';
@@ -77,8 +86,30 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
 
     public string $telephone = '';
 
-    /** Email de contact d'un participant géré ; le titulaire garde son email de compte. */
+    /**
+     * Email : celui du compte pour « moi » (saisi une fois, sans compte), sinon l'email de
+     * contact du participant (par défaut celui de la personne qui inscrit).
+     */
     public string $email = '';
+
+    public string $adresse = '';
+
+    public string $codePostal = '';
+
+    public string $ville = '';
+
+    // Sans compte, quand on inscrit d'abord quelqu'un d'autre : coordonnées de qui inscrit (et paie).
+    public string $payeurPrenom = '';
+
+    public string $payeurNom = '';
+
+    public string $payeurEmail = '';
+
+    public string $payeurTelephone = '';
+
+    /** Email saisi déjà associé à un compte : on propose de se connecter. */
+    #[Locked]
+    public bool $compteExistant = false;
 
     // Épreuve
     public ?int $courseId = null;
@@ -132,15 +163,21 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
         // Le don reste possible quand les inscriptions sont fermées (« Tu peux toujours soutenir la cause »).
         $this->donSeul = request()->boolean('don') && $evenement !== null;
 
-        if (! Auth::check()) {
-            $this->etape = $this->donSeul || $evenement?->inscriptionsOuvertes() ? 'compte' : 'ferme';
+        if (Auth::check() && ! Auth::user()->hasVerifiedEmail()) {
+            session(['url.intended' => route('inscription.tunnel', $this->donSeul ? ['don' => 1] : [])]);
+            $this->redirectRoute('verification.notice');
 
             return;
         }
 
-        if (! Auth::user()->hasVerifiedEmail()) {
-            session(['url.intended' => route('inscription.tunnel', $this->donSeul ? ['don' => 1] : [])]);
-            $this->redirectRoute('verification.notice');
+        // Personne d'identifié : on commence par l'épreuve (le don seul demande un compte).
+        if (! $this->payeur()) {
+            $this->etape = match (true) {
+                $this->donSeul => 'compte',
+                (bool) $evenement?->inscriptionsOuvertes() => 'epreuve',
+                default => 'ferme',
+            };
+            $this->reprendreEpreuveChoisie();
 
             return;
         }
@@ -188,7 +225,8 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
         }
 
         if (request()->boolean('nouveau')) {
-            $this->allerParticipant();
+            $this->allerEpreuve();
+            $this->reprendreEpreuveChoisie();
 
             return;
         }
@@ -200,20 +238,55 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
             $this->chargerInscription($aCompleter);
             $this->etape = 'documents';
             $this->volet = $this->voletManquant($aCompleter);
-        } elseif ($this->panier->isNotEmpty()) {
+        } elseif ($this->panier->isNotEmpty() && ! session()->has('tunnel.course')) {
             $this->etape = session()->has('tunnel.don') ? 'recap' : 'don';
         } else {
-            $this->allerParticipant();
+            $this->allerEpreuve();
+            $this->reprendreEpreuveChoisie();
         }
     }
 
     /**
-     * Chaque action du tunnel suppose un compte connecté et vérifié : un invité ne voit que
-     * l'identification (composant à part), il n'a aucune action à appeler ici.
+     * Un compte connecté doit avoir vérifié son email. Sans compte, seules l'épreuve et
+     * « Tes infos » servent tant que le payeur n'existe pas : les autres actions passent par
+     * le panier, vide sans payeur (inscriptionEnCours() refuse alors).
      */
     public function hydrate(): void
     {
-        abort_unless(Auth::check() && Auth::user()->hasVerifiedEmail(), 403);
+        abort_if(Auth::check() && ! Auth::user()->hasVerifiedEmail(), 403);
+    }
+
+    /** Épreuve choisie avant de partir se connecter (email déjà connu) : on reprend à « Tes infos ». */
+    private function reprendreEpreuveChoisie(): void
+    {
+        $id = session()->pull('tunnel.course');
+
+        if ($this->etape === 'epreuve' && $id && $this->evenement?->courses()->whereKey($id)->exists()) {
+            $this->courseId = (int) $id;
+            $this->aller('participant');
+        }
+    }
+
+    /** Qui passe la commande : le compte connecté ou la personne inscrite sans compte (même visite). */
+    private function payeur(): ?User
+    {
+        return PayeurTunnel::user();
+    }
+
+    /** Nom de qui signe la décharge : la personne qui inscrit (et paie). */
+    #[Computed]
+    public function signataire(): string
+    {
+        $payeur = $this->payeur();
+
+        return trim($payeur?->nom.' '.$payeur?->prenom);
+    }
+
+    /** Personne n'est encore identifié : « Tes infos » demande aussi qui inscrit. */
+    #[Computed]
+    public function sansCompte(): bool
+    {
+        return $this->payeur() === null;
     }
 
     // ------------------------------------------------------------------
@@ -230,7 +303,7 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
     #[Computed]
     public function commandeEnAttente(): ?Commande
     {
-        return Commande::where('id_user', Auth::id())
+        return Commande::where('id_user', $this->payeur()?->id_user)
             ->where('statut', Commande::EN_COURS)
             ->where(fn ($q) => $q->whereHas('inscriptions', fn ($i) => $i->where('id_evenement', $this->evenement?->id_evenement))
                 ->orWhereDoesntHave('inscriptions')) // don seul
@@ -242,7 +315,11 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
     /** @return Collection<int, Participant> moi + participants gérés */
     private function mesParticipants(): Collection
     {
-        $user = Auth::user();
+        $user = $this->payeur();
+
+        if (! $user) {
+            return collect();
+        }
 
         return Participant::with('user')
             ->where('id_user', $user->id_user)
@@ -266,7 +343,16 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
     #[Computed]
     public function choixParticipants(): Collection
     {
-        $user = Auth::user();
+        $user = $this->payeur();
+
+        // Sans compte, première personne : soi-même ou quelqu'un d'autre (on demande alors qui inscrit).
+        if (! $user) {
+            return collect([
+                (object) ['cle' => 'moi', 'libelle' => 'Moi-même', 'detail' => 'Je participe', 'inscrit' => false, 'annulee' => false, 'dansPanier' => false],
+                (object) ['cle' => 'nouveau', 'libelle' => 'Une autre personne', 'detail' => 'Un enfant, un proche… Tu restes son contact', 'inscrit' => false, 'annulee' => false, 'dansPanier' => false],
+            ]);
+        }
+
         $eligibilite = app(Eligibilite::class);
         $participants = $this->mesParticipants()->keyBy('id_user');
         $options = collect();
@@ -316,22 +402,27 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
     #[Computed]
     public function estMoi(): bool
     {
-        return $this->participantId === Auth::id();
+        return $this->participantId !== null && $this->participantId === $this->payeur()?->id_user;
     }
 
-    /** Épreuves ouvertes à l'âge du participant, avec tarif et places. */
+    /**
+     * Épreuves proposées, avec tarif et places. Participant connu (modification depuis le
+     * récapitulatif) : seulement celles ouvertes à son âge, à son tarif. Sinon toutes, avec
+     * leur public et le tarif le plus bas du jour ; l'âge est vérifié à « Tes infos ».
+     */
     #[Computed]
     public function courses(): Collection
     {
         $participant = $this->participant;
-        $age = $participant->ageAu($this->evenement->date_evenement);
+        $age = $participant?->ageAu($this->evenement->date_evenement);
 
-        return $this->evenement->courses()->orderBy('heure_depart')->get()
-            ->filter(fn (Course $c) => $c->accepteAge($age))
+        return $this->evenement->courses()->with('tarifs')->orderBy('heure_depart')->get()
+            ->filter(fn (Course $c) => $age === null || $c->accepteAge($age))
             ->map(function (Course $course) use ($age) {
                 $course->setRelation('evenement', $this->evenement);
                 $restantes = $course->placesRestantes();
-                $tarif = $course->tarifPour($age);
+                $tarifsDuJour = $course->tarifs->filter(fn ($t) => $t->valide_du->lte(today()) && $t->valide_au->gte(today()));
+                $prix = $age !== null ? $course->tarifPour($age)?->montant : $tarifsDuJour->min('montant');
                 $ouverte = $course->inscriptionsOuvertes();
 
                 return (object) [
@@ -339,7 +430,15 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
                     'nom' => $course->nom,
                     'depart' => Carbon::parse($course->heure_depart)->format('G\hi'),
                     'distance' => $course->distance ? rtrim(rtrim(number_format((float) $course->distance, 2, ',', ''), '0'), ',').' km' : null,
-                    'prix' => $tarif ? (float) $tarif->montant : null,
+                    'prix' => $prix !== null ? (float) $prix : null,
+                    // Tarifs différents selon l'âge : « dès X € » tant que l'âge n'est pas connu.
+                    'plusieursTarifs' => $age === null && $tarifsDuJour->pluck('montant')->map(fn ($m) => (float) $m)->unique()->count() > 1,
+                    'public' => match (true) {
+                        $course->age_min && $course->age_max => "{$course->age_min} à {$course->age_max} ans",
+                        (bool) $course->age_min => "Dès {$course->age_min} ans",
+                        (bool) $course->age_max => "Jusqu'à {$course->age_max} ans",
+                        default => 'Tout public',
+                    },
                     'complet' => $restantes !== null && $restantes <= 0,
                     'restantes' => $restantes,
                     'peuDePlaces' => $restantes !== null && $restantes > 0 && ($restantes <= 10 || $restantes / max($course->quota, 1) < 0.2),
@@ -443,22 +542,22 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
      */
     public function retour(): bool
     {
-        if (! in_array($this->etape, ['epreuve', 'documents', 'don', 'recap', 'participant'], true)) {
+        if (! in_array($this->etape, ['epreuve', 'documents', 'don', 'recap', 'participant', 'compte'], true)) {
             return false;
         }
 
         match ($this->etape) {
-            'epreuve' => $this->aller('participant', 'arriere'),
+            'epreuve' => $this->panier->isNotEmpty() ? $this->aller('recap', 'arriere') : $this->redirectRoute('home'),
+            'participant', 'compte' => $this->aller('epreuve', 'arriere'),
             'documents' => ($precedent = $this->volets[array_search($this->volet, $this->volets, true) - 1] ?? null)
                 ? $this->allerVolet($precedent, 'arriere')
-                : $this->aller('epreuve', 'arriere'),
+                : $this->aller('participant', 'arriere'),
             'don' => match (true) {
                 (bool) $this->inscriptionId => $this->allerVolet('conditions', 'arriere'),
                 $this->donSeul && $this->panier->isEmpty() => $this->redirectRoute('home'),
                 default => $this->aller('recap', 'arriere'),
             },
             'recap' => $this->aller('don', 'arriere'),
-            'participant' => $this->panier->isNotEmpty() ? $this->aller('recap', 'arriere') : $this->redirectRoute('home'),
         };
 
         return true;
@@ -470,17 +569,38 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
         $this->aller('documents', $sens);
     }
 
-    private function allerParticipant(): void
+    /** Nouvelle personne à inscrire : on repart du choix de l'épreuve. */
+    private function allerEpreuve(): void
     {
-        $this->reset('choix', 'prenom', 'nom', 'dateNaissance', 'telephone', 'email', 'courseId', ...self::CHAMPS_DOCUMENTS);
+        $this->reset('choix', 'prenom', 'nom', 'dateNaissance', 'telephone', 'email', 'adresse', 'codePostal', 'ville', 'courseId', 'compteExistant', ...self::CHAMPS_DOCUMENTS);
         $this->participantId = null;
         $this->inscriptionId = null;
-        $this->aller('participant');
+        unset($this->participant, $this->courses, $this->estMoi);
+        $this->aller('epreuve');
     }
 
     public function ajouterParticipant(): void
     {
-        $this->allerParticipant();
+        $this->allerEpreuve();
+    }
+
+    /** Depuis « Tes infos » (épreuve qui ne convient pas à l'âge, par exemple). */
+    public function changerEpreuve(): void
+    {
+        $this->aller('epreuve', 'arriere');
+    }
+
+    /**
+     * Email déjà associé à un compte : identification (mot de passe ou code par email), puis
+     * retour au tunnel, à « Tes infos », avec l'épreuve déjà choisie.
+     */
+    public function seConnecter(): void
+    {
+        if ($this->courseId) {
+            session(['tunnel.course' => $this->courseId]);
+        }
+
+        $this->aller('compte');
     }
 
     /** Charge une inscription du panier pour la modifier. */
@@ -490,12 +610,14 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
 
         $this->participantId = $participant->id_user;
         $this->inscriptionId = $inscription->id_inscription;
-        $this->choix = $participant->id_user === Auth::id() ? 'moi' : (string) $participant->id_user;
+        $moi = $participant->id_user === $this->payeur()?->id_user;
+        $this->choix = $moi ? 'moi' : (string) $participant->id_user;
         $this->prenom = $participant->user->prenom;
         $this->nom = $participant->user->nom;
         $this->dateNaissance = $participant->date_naissance->format('Y-m-d');
         $this->telephone = Telephone::lisible($participant->user->telephone);
-        $this->email = (string) $participant->email_contact;
+        $this->email = (string) ($moi ? $participant->user->email : $participant->email_contact);
+        $this->chargerAdresse($participant);
         $this->courseId = $inscription->tarif->id_course;
         $this->chargerConsentements($inscription);
     }
@@ -544,7 +666,7 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
         unset($this->panier, $this->alertesPanier, $this->totalPanier, $this->choixParticipants);
 
         if ($this->panier->isEmpty()) {
-            $this->allerParticipant();
+            $this->allerEpreuve();
         }
     }
 
@@ -555,22 +677,33 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
     public function choisirParticipant(string $cle): void
     {
         $this->resetErrorBag();
+        $this->compteExistant = false;
         $this->choix = $cle;
-        $user = Auth::user();
+        $user = $this->payeur();
+
+        // Sans compte : rien à préremplir, la saisie en cours est gardée.
+        if (! $user) {
+            $this->choix = in_array($cle, ['moi', 'nouveau'], true) ? $cle : '';
+
+            return;
+        }
 
         if ($cle === 'moi') {
             $this->prenom = $user->prenom;
             $this->nom = $user->nom;
             $this->dateNaissance = $user->participant?->date_naissance?->format('Y-m-d') ?? '';
             $this->telephone = Telephone::lisible($user->telephone);
-            $this->email = '';
+            $this->email = (string) $user->email;
+            $this->chargerAdresse($user->participant);
         } elseif ($cle === 'nouveau') {
-            // Le plus souvent un enfant : même nom de famille, à corriger au besoin.
+            // Le plus souvent un enfant : même nom de famille, même adresse, et la personne qui
+            // inscrit comme contact (email et téléphone), à corriger au besoin.
             $this->prenom = '';
             $this->nom = $user->nom;
             $this->dateNaissance = '';
-            $this->telephone = '';
-            $this->email = '';
+            $this->telephone = Telephone::lisible($user->telephone);
+            $this->email = (string) $user->email;
+            $this->chargerAdresse($this->adresseConnue($user));
         } else {
             $p = $user->participantsGeres()->with('user')->find((int) $cle);
             if (! $p) {
@@ -581,9 +714,25 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
             $this->prenom = $p->user->prenom;
             $this->nom = $p->user->nom;
             $this->dateNaissance = $p->date_naissance->format('Y-m-d');
-            $this->telephone = Telephone::lisible($p->user->telephone);
-            $this->email = (string) $p->email_contact;
+            $this->telephone = Telephone::lisible($p->user->telephone ?? $user->telephone);
+            $this->email = (string) ($p->email_contact ?? $user->email);
+            $this->chargerAdresse($p->adresse ? $p : $this->adresseConnue($user));
         }
+    }
+
+    private function chargerAdresse(?Participant $p): void
+    {
+        $this->adresse = (string) $p?->adresse;
+        $this->codePostal = (string) $p?->code_postal;
+        $this->ville = (string) $p?->ville;
+    }
+
+    /** Adresse déjà connue dans le foyer : celle de la personne qui inscrit, sinon d'un participant géré. */
+    private function adresseConnue(User $user): ?Participant
+    {
+        return $this->mesParticipants()
+            ->sortBy(fn (Participant $p) => $p->id_user === $user->id_user ? 0 : 1)
+            ->first(fn (Participant $p) => filled($p->adresse));
     }
 
     public function participantSuivant(): void
@@ -595,102 +744,112 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
             return;
         }
 
-        $user = Auth::user();
+        $payeur = $this->payeur();
+        $sansCompte = $payeur === null;
+        $this->compteExistant = false;
+
+        // Compte connecté : son email ne change pas ici (« Mon compte »).
+        if ($this->choix === 'moi' && Auth::check()) {
+            $this->email = (string) $payeur->email;
+        }
 
         $this->telephone = Telephone::normaliser($this->telephone);
-        $this->email = $this->choix === 'moi' ? '' : Str::lower(trim($this->email));
+        $this->payeurTelephone = Telephone::normaliser($this->payeurTelephone);
+        $this->email = Str::lower(trim($this->email));
+        $this->payeurEmail = Str::lower(trim($this->payeurEmail));
 
-        $this->validate([
+        // Pour un enfant ou un proche, email et téléphone vides = ceux de la personne qui inscrit.
+        $contactDuPayeur = $this->choix !== 'moi';
+        $telephone = ['required', 'regex:/^0[1-9]\d{8}$/'];
+        $regles = [
+            'courseId' => 'required|integer',
             'choix' => 'required|string',
             'prenom' => 'required|string|max:100',
             'nom' => 'required|string|max:100',
             'dateNaissance' => 'required|date_format:Y-m-d|before:today|after:1900-01-01',
-            'telephone' => Telephone::REGLE,
-            'email' => 'nullable|email:rfc|max:254',
-        ], [
+            'telephone' => $contactDuPayeur ? Telephone::REGLE : $telephone,
+            'email' => [$contactDuPayeur ? 'nullable' : 'required', 'email:rfc', 'max:254'],
+            'adresse' => 'required|string|max:255',
+            'codePostal' => 'required|string|max:10',
+            'ville' => 'required|string|max:100',
+        ];
+
+        if ($sansCompte && $this->choix === 'nouveau') {
+            $regles += [
+                'payeurPrenom' => 'required|string|max:100',
+                'payeurNom' => 'required|string|max:100',
+                'payeurEmail' => 'required|email:rfc|max:254',
+                'payeurTelephone' => $telephone,
+            ];
+        }
+
+        $this->validate($regles, [
+            'courseId.required' => "Choisis d'abord une épreuve.",
             'choix.required' => 'Choisis qui tu inscris.',
             'dateNaissance.before' => 'La date de naissance doit être dans le passé.',
             'dateNaissance.after' => 'Vérifie la date de naissance.',
             'telephone.regex' => Telephone::MESSAGE,
+            'payeurTelephone.regex' => Telephone::MESSAGE,
         ], [
             'dateNaissance' => 'date de naissance',
             'prenom' => 'prénom',
             'email' => 'adresse email',
+            'codePostal' => 'code postal',
+            'payeurPrenom' => 'prénom',
+            'payeurNom' => 'nom',
+            'payeurEmail' => 'adresse email',
+            'payeurTelephone' => 'téléphone',
         ]);
 
-        $prenom = trim($this->prenom);
-        $nom = trim($this->nom);
-        $telephone = $this->telephone ?: null;
-        $email = $this->email ?: null;
+        // Sans compte, l'email de qui inscrit ne doit appartenir à aucun compte : sinon, connexion.
+        $emailPayeur = $this->choix === 'moi' ? $this->email : $this->payeurEmail;
+        if ($sansCompte && User::where('email', $emailPayeur)->exists()) {
+            $this->compteExistant = true;
+            $this->addError($this->choix === 'moi' ? 'email' : 'payeurEmail', 'Tu as déjà un compte avec cet email : connecte-toi pour continuer.');
 
-        $enregistrer = function () use ($user, $prenom, $nom, $telephone, $email) {
-            if ($this->choix === 'moi') {
-                $user->fill(['prenom' => $prenom, 'nom' => $nom, 'telephone' => $telephone])->save();
+            return;
+        }
 
-                $moi = Participant::firstOrNew(['id_user' => $user->id_user]);
-                $moi->date_naissance = $this->dateNaissance;
-                $moi->pays ??= 'France';
-                $moi->save();
+        // Sans compte, on peut encore corriger son email (faute de frappe) tant qu'il est libre.
+        if (! $sansCompte && $this->choix === 'moi' && $this->email !== $payeur->email
+            && User::where('email', $this->email)->whereKeyNot($payeur->id_user)->exists()) {
+            $this->addError('email', 'Cet email est déjà celui d\'un autre compte.');
 
-                return $moi;
-            }
+            return;
+        }
 
-            if ($this->choix === 'nouveau') {
-                // Même prénom, nom et date de naissance qu'un participant déjà géré : c'est lui.
-                $existant = $user->participantsGeres()
-                    ->whereDate('date_naissance', $this->dateNaissance)
-                    ->whereHas('user', fn ($q) => $q->where('prenom', $prenom)->where('nom', $nom))
-                    ->first();
+        // Chaque passage sans compte crée un compte : 10 par heure et par adresse IP, pas plus.
+        $cle = 'tunnel-compte:'.request()->ip();
+        if ($sansCompte && RateLimiter::tooManyAttempts($cle, 10)) {
+            $this->addError($this->choix === 'moi' ? 'email' : 'payeurEmail', 'Trop de tentatives. Réessaie dans '.ceil(RateLimiter::availableIn($cle) / 60).' minutes.');
 
-                if ($existant) {
-                    // Champs laissés vides : on garde ce qui était déjà connu.
-                    $existant->user->fill(['telephone' => $telephone ?? $existant->user->telephone])->save();
-                    $existant->fill(['email_contact' => $email ?? $existant->email_contact])->save();
+            return;
+        }
 
-                    return $existant;
-                }
-
-                $compte = User::create(['prenom' => $prenom, 'nom' => $nom, 'telephone' => $telephone]);
-
-                return Participant::create([
-                    'id_user' => $compte->id_user,
-                    'date_naissance' => $this->dateNaissance,
-                    'email_contact' => $email,
-                    'pays' => 'France',
-                    'id_responsable' => $user->id_user,
-                ]);
-            }
-
-            $gere = $user->participantsGeres()->find((int) $this->choix);
-            abort_unless($gere, 403);
-
-            $gere->user->fill(['prenom' => $prenom, 'nom' => $nom, 'telephone' => $telephone])->save();
-            $gere->date_naissance = $this->dateNaissance;
-            $gere->email_contact = $email;
-            $gere->save();
-
-            return $gere;
-        };
-
-        // Participant déjà inscrit : rien n'est enregistré. Sa date de naissance, qui fixe son
-        // épreuve, son tarif et le questionnaire de santé, ne se change pas par le tunnel.
         DB::beginTransaction();
 
         try {
-            $participant = $enregistrer();
-
-            if (app(Eligibilite::class)->dejaInscrit($participant, $this->evenement)) {
-                DB::rollBack();
-                $user->refresh();
-                $this->addError('choix', "{$participant->user->prenom} est déjà inscrit(e) à Run For Lorène. Retrouve son inscription dans ton espace.");
-
-                return;
+            if ($sansCompte) {
+                RateLimiter::hit($cle, 3600);
+                $payeur = $this->choix === 'moi'
+                    ? User::create(['email' => $this->email, 'prenom' => trim($this->prenom), 'nom' => trim($this->nom), 'telephone' => $this->telephone])
+                    : User::create(['email' => $this->payeurEmail, 'prenom' => trim($this->payeurPrenom), 'nom' => trim($this->payeurNom), 'telephone' => $this->payeurTelephone]);
             }
 
-            if (app(Eligibilite::class)->annuleeApresReglement($participant, $this->evenement)) {
+            $participant = $this->enregistrerParticipant($payeur);
+
+            // Participant déjà inscrit : rien n'est enregistré. Sa date de naissance, qui fixe son
+            // épreuve, son tarif et le questionnaire de santé, ne se change pas par le tunnel.
+            $eligibilite = app(Eligibilite::class);
+            $erreur = match (true) {
+                $eligibilite->dejaInscrit($participant, $this->evenement) => "{$participant->user->prenom} est déjà inscrit(e) à Run For Lorène. Retrouve son inscription dans ton espace.",
+                $eligibilite->annuleeApresReglement($participant, $this->evenement) => $this->messageAnnulee($participant->user->prenom),
+                default => null,
+            };
+
+            if ($erreur) {
                 DB::rollBack();
-                $user->refresh();
-                $this->addError('choix', $this->messageAnnulee($participant->user->prenom));
+                $this->addError('choix', $erreur);
 
                 return;
             }
@@ -702,26 +861,76 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
             throw $e;
         }
 
-        $participant->load('user');
-        $this->telephone = Telephone::lisible($telephone);
-
-        $this->participantId = $participant->id_user;
-        $this->choix = $participant->id_user === $user->id_user ? 'moi' : (string) $participant->id_user;
-
-        // Brouillon existant pour ce participant : on reprend son épreuve et ses consentements.
-        $brouillon = $this->panier->firstWhere('id_participant', $participant->id_user);
-        if ($brouillon) {
-            $this->inscriptionId = $brouillon->id_inscription;
-            $this->courseId = $brouillon->tarif->id_course;
-            $this->chargerConsentements($brouillon);
-        } else {
-            $this->inscriptionId = null;
-            $this->courseId = null;
-            $this->reset(...self::CHAMPS_DOCUMENTS);
+        if ($sansCompte) {
+            PayeurTunnel::retenir($payeur);
         }
 
-        unset($this->participant, $this->courses, $this->estMoi);
-        $this->aller('epreuve');
+        $participant->load('user');
+        $this->telephone = Telephone::lisible($participant->user->telephone);
+        $this->participantId = $participant->id_user;
+        $this->choix = $participant->id_user === $payeur->id_user ? 'moi' : (string) $participant->id_user;
+        unset($this->participant, $this->courses, $this->estMoi, $this->choixParticipants, $this->panier, $this->alertesPanier);
+
+        $this->creerBrouillon();
+    }
+
+    /** Enregistre la personne inscrite (soi-même, nouveau participant géré ou participant déjà géré). */
+    private function enregistrerParticipant(User $payeur): Participant
+    {
+        $prenom = trim($this->prenom);
+        $nom = trim($this->nom);
+        $adresse = ['adresse' => trim($this->adresse), 'code_postal' => trim($this->codePostal), 'ville' => trim($this->ville)];
+
+        if ($this->choix === 'moi') {
+            $payeur->fill(['prenom' => $prenom, 'nom' => $nom, 'telephone' => $this->telephone]);
+            // Sans compte (pas encore de mot de passe) : correction d'une faute de frappe dans l'email.
+            if ($payeur->mot_de_passe === null && ! Auth::check()) {
+                $payeur->email = $this->email;
+            }
+            $payeur->save();
+
+            $moi = Participant::firstOrNew(['id_user' => $payeur->id_user]);
+            $moi->fill($adresse);
+            $moi->date_naissance = $this->dateNaissance;
+            $moi->pays ??= 'France';
+            $moi->save();
+
+            return $moi->setRelation('user', $payeur);
+        }
+
+        // Contact d'un enfant ou d'un proche : à défaut, celui de la personne qui inscrit.
+        $telephone = $this->telephone ?: $payeur->telephone;
+        $email = $this->email ?: $payeur->email;
+
+        if ($this->choix === 'nouveau') {
+            // Même prénom, nom et date de naissance qu'un participant déjà géré : c'est lui.
+            $gere = $payeur->participantsGeres()
+                ->whereDate('date_naissance', $this->dateNaissance)
+                ->whereHas('user', fn ($q) => $q->where('prenom', $prenom)->where('nom', $nom))
+                ->first();
+
+            if (! $gere) {
+                $compte = User::create(['prenom' => $prenom, 'nom' => $nom, 'telephone' => $telephone]);
+
+                return Participant::create([
+                    'id_user' => $compte->id_user,
+                    'date_naissance' => $this->dateNaissance,
+                    'email_contact' => $email,
+                    ...$adresse,
+                    'pays' => 'France',
+                    'id_responsable' => $payeur->id_user,
+                ])->setRelation('user', $compte);
+            }
+        } else {
+            $gere = $payeur->participantsGeres()->find((int) $this->choix);
+            abort_unless($gere, 403);
+            $gere->date_naissance = $this->dateNaissance;
+        }
+
+        $gere->user->fill(['prenom' => $prenom, 'nom' => $nom, 'telephone' => $telephone])->save();
+        $gere->fill(['email_contact' => $email, ...$adresse])->save();
+
+        return $gere;
     }
 
     // ------------------------------------------------------------------
@@ -736,13 +945,54 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
 
     public function epreuveSuivant(): void
     {
-        abort_unless($this->participantId, 403);
-
         $this->validate(['courseId' => 'required|integer'], ['courseId.required' => 'Choisis une épreuve.']);
 
+        $course = $this->evenement->courses()->find($this->courseId);
+
+        if (! $course) {
+            $this->addError('courseId', 'Choisis une épreuve dans la liste.');
+
+            return;
+        }
+
+        // Participant déjà connu (modification depuis le récapitulatif) : on applique tout de suite.
+        if ($this->participantId) {
+            $this->creerBrouillon();
+
+            return;
+        }
+
+        // Sinon, l'âge sera vérifié à « Tes infos » ; on écarte déjà ce qui n'est pas disponible.
+        $course->setRelation('evenement', $this->evenement);
+        $erreur = match (true) {
+            ! $course->inscriptionsOuvertes() => $course->pasEncoreOuverte()
+                ? "Les inscriptions à {$course->nom} ouvrent le {$course->ouvertureEffective()->translatedFormat('j F \à G\hi')}."
+                : "Les inscriptions à {$course->nom} sont closes.",
+            $course->estComplete() => "{$course->nom} est complète.",
+            default => null,
+        };
+
+        if ($erreur) {
+            $this->addError('courseId', $erreur);
+
+            return;
+        }
+
+        $this->aller('participant');
+    }
+
+    /**
+     * Inscription en brouillon du participant sur l'épreuve choisie (âge, tarif et places
+     * vérifiés), puis premier volet de documents encore à remplir. En cas de souci, l'erreur
+     * reste sur le panneau en cours (« Tes infos » ou « Épreuve »), avec « Changer d'épreuve ».
+     */
+    private function creerBrouillon(): void
+    {
         $evenement = $this->evenement;
-        $course = $evenement->courses()->find($this->courseId);
         $participant = $this->participant;
+        abort_unless($participant, 403);
+
+        $course = $evenement->courses()->find($this->courseId);
 
         if (! $course) {
             $this->addError('courseId', 'Choisis une épreuve dans la liste.');
@@ -803,8 +1053,10 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
         }
 
         $this->inscriptionId = $inscription->id_inscription;
-        unset($this->panier, $this->totalPanier, $this->alertesPanier);
+        $this->chargerConsentements($inscription);
+        unset($this->panier, $this->totalPanier, $this->alertesPanier, $this->volets, $this->participantMineur);
 
+        // Les documents se relisent à chaque passage (préremplis s'ils ont déjà été remplis).
         $this->allerVolet('decharge');
     }
 
@@ -897,7 +1149,7 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
             return;
         }
 
-        app(Questionnaires::class)->remplirDecharge($inscription, $this->reponsesDecharge, Auth::id(), request()->ip());
+        app(Questionnaires::class)->remplirDecharge($inscription, $this->reponsesDecharge, $this->payeur()->id_user, request()->ip());
 
         $this->voletSuivant('decharge');
     }
@@ -925,7 +1177,7 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
         ]);
 
         try {
-            app(Questionnaires::class)->enregistrer($inscription, QuestionSante::SANTE, $this->reponsesSante, $this->attestationSante, Auth::id());
+            app(Questionnaires::class)->enregistrer($inscription, QuestionSante::SANTE, $this->reponsesSante, $this->attestationSante, $this->payeur()->id_user);
         } catch (ValidationException $e) {
             $this->addError('attestationSante', $e->validator->errors()->first());
 
@@ -953,7 +1205,7 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
             return;
         }
 
-        app(Consentements::class)->enregistrer($inscription, $this->accepteImage, Auth::id(), request()->ip());
+        app(Consentements::class)->enregistrer($inscription, $this->accepteImage, $this->payeur()->id_user, request()->ip());
 
         $this->voletSuivant('conditions');
     }
@@ -1014,6 +1266,7 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
 
     public function payer()
     {
+        abort_unless($this->payeur(), 403);
         unset($this->panier, $this->alertesPanier);
 
         if ($this->alertesPanier) {
@@ -1024,7 +1277,7 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
 
         try {
             $commande = app(PasserCommande::class)(
-                Auth::user(),
+                $this->payeur(),
                 $this->evenement,
                 $this->panier,
                 $this->montantDon(),
@@ -1062,7 +1315,7 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
     quitter l'inscription. Une entrée d'historique est ajoutée ; « précédent » appelle alors le
     panneau précédent, puis quitte la page quand il n'y en a plus.
 --}}
-<div @auth x-data="{
+<div x-data="{
         init() {
             history.pushState({ rflTunnel: true }, '');
             window.addEventListener('popstate', async () => {
@@ -1073,16 +1326,16 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
                 }
             });
         },
-    }" @endauth>
+    }">
     @php
         [$numero, $libelle] = $donSeul ? [null, null] : ($this::ETAPES[$etape] ?? [null, null]);
     @endphp
 
     @if ($numero)
         <div class="mb-6">
-            <p class="mb-2 text-sm text-gris-texte">Étape {{ $numero }} sur 7 &middot; {{ $libelle }}</p>
-            <div class="h-1.5 w-full overflow-hidden rounded-full bg-bordure" role="progressbar" aria-valuemin="1" aria-valuemax="7" aria-valuenow="{{ $numero }}" aria-label="Progression de l'inscription">
-                <div class="h-full rounded-full bg-vert transition-all duration-300" style="width: {{ round($numero / 7 * 100) }}%"></div>
+            <p class="mb-2 text-sm text-gris-texte">Étape {{ $numero }} sur {{ $this::NB_ETAPES }} &middot; {{ $libelle }}</p>
+            <div class="h-1.5 w-full overflow-hidden rounded-full bg-bordure" role="progressbar" aria-valuemin="1" aria-valuemax="{{ $this::NB_ETAPES }}" aria-valuenow="{{ $numero }}" aria-label="Progression de l'inscription">
+                <div class="h-full rounded-full bg-vert transition-all duration-300" style="width: {{ round($numero / $this::NB_ETAPES * 100) }}%"></div>
             </div>
         </div>
     @endif
@@ -1119,23 +1372,107 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
         </div>
     @endif
 
-    {{-- Compte (écrans 03-04) --}}
+    {{-- Compte : don seul, ou email déjà connu (« connecte-toi »), puis retour ici --}}
     @if ($etape === 'compte')
         @if ($donSeul)
             <h1 class="font-display text-2xl text-vert">Soutenir Run For Lorène</h1>
             <p class="mt-1 mb-6 text-sm text-gris-texte">Identifie-toi d'abord : ton don est rattaché à ton compte, pour ton reçu fiscal et ton historique.</p>
+        @else
+            <p class="mb-4 rounded-2xl bg-vert-clair px-4 py-3 text-sm text-vert">Connecte-toi pour continuer ton inscription : ton épreuve reste choisie.</p>
         @endif
         <livewire:auth.identification :destination="route('inscription.tunnel', $donSeul ? ['don' => 1] : [])" />
+        @unless ($donSeul)
+            <div class="mt-6"><button type="button" wire:click="retour" class="rfl-lien">Retour</button></div>
+        @endunless
     @endif
 
-    {{-- Participant (écran 05) --}}
+    {{-- Épreuve (écran 02) : en premier, avant de savoir qui s'inscrit --}}
+    @if ($etape === 'epreuve')
+        <h1 class="font-display text-2xl text-vert">{{ $this->participant && ! $this->estMoi ? 'Quelle épreuve pour '.$this->participant->user->prenom.' ?' : 'Choisis ton épreuve' }}</h1>
+        <p class="mt-1 mb-6 text-sm text-gris-texte">{{ $this->evenement->nom }} &middot; {{ $this->evenement->date_evenement->translatedFormat('l j F Y') }}</p>
+
+        @error('courseId') <p class="mb-4 rfl-alerte-erreur" role="alert">{{ $message }}</p> @enderror
+
+        @if ($this->courses->isEmpty())
+            <p class="rounded-2xl bg-moutarde/15 px-4 py-3 text-sm text-vert-sombre">
+                @if ($this->participant)
+                    Aucune épreuve n'est ouverte {{ $this->estMoi ? 'à ton âge' : 'à l\'âge de '.$this->participant->user->prenom }} ({{ $this->participant->ageAu($this->evenement->date_evenement) }} ans le jour J). Vérifie la date de naissance.
+                @else
+                    Les épreuves seront bientôt annoncées.
+                @endif
+            </p>
+        @else
+            <div class="space-y-3" role="radiogroup" aria-label="Épreuves">
+                @foreach ($this->courses as $course)
+                    @php $indisponible = $course->complet || $course->prix === null || ! $course->ouverte; @endphp
+                    <div wire:key="course-{{ $course->id }}">
+                    <button type="button"
+                        role="radio"
+                        aria-checked="{{ $courseId === $course->id ? 'true' : 'false' }}"
+                        wire:click="choisirCourse({{ $course->id }})"
+                        @disabled($indisponible)
+                        class="w-full rounded-2xl border-2 p-4 text-left transition-colors focus-visible:outline-2 focus-visible:outline-vert {{ $indisponible ? 'cursor-not-allowed border-bordure opacity-50' : ($courseId === $course->id ? 'border-vert bg-vert-clair' : 'border-bordure hover:border-vert/50') }}">
+                        <div class="flex items-center justify-between gap-3">
+                            <div>
+                                <p class="font-display text-vert">{{ $course->nom }}</p>
+                                <p class="text-sm text-gris-texte">
+                                    Départ {{ $course->depart }}@if ($course->distance) &middot; {{ $course->distance }}@endif
+                                    @unless ($this->participant) &middot; {{ $course->public }}@endunless
+                                    &middot; {{ $course->prix === null ? 'Tarif indisponible' : ($course->plusieursTarifs ? 'dès ' : '').$this->euros($course->prix) }}
+                                </p>
+                            </div>
+                            @if ($course->complet)
+                                <span class="shrink-0 rounded-full bg-bordure px-3 py-1 text-sm font-bold text-gris-texte">Complet</span>
+                            @elseif ($course->etatDates)
+                                <span class="shrink-0 rounded-full bg-bordure px-3 py-1 text-sm font-bold text-gris-texte">{{ $course->etatDates }}</span>
+                            @elseif ($course->peuDePlaces)
+                                <span class="shrink-0 rounded-full bg-moutarde/20 px-3 py-1 text-sm font-bold text-vert-sombre">Plus que {{ $course->restantes }} {{ $course->restantes > 1 ? 'places' : 'place' }}</span>
+                            @endif
+                        </div>
+                    </button>
+                    @if ($course->parcours)
+                        <a href="{{ $course->parcours }}" target="_blank" rel="noopener" class="mt-1 ml-4 inline-block rfl-lien text-sm">Voir le parcours {{ $course->nom }} (PDF)</a>
+                    @endif
+                    </div>
+                @endforeach
+            </div>
+            @unless ($this->participant)
+                <p class="mt-4 text-xs text-gris-texte">L'âge pris en compte est celui du jour de l'événement : il est vérifié à l'étape suivante.</p>
+            @endunless
+        @endif
+
+        <div class="mt-8 flex items-center justify-between">
+            <button type="button" wire:click="retour" class="rfl-lien">{{ $this->panier->isNotEmpty() ? 'Voir ma commande' : 'Retour' }}</button>
+            <button type="button" wire:click="epreuveSuivant" @disabled(! $courseId) wire:loading.attr="disabled" class="rfl-btn">Continuer</button>
+        </div>
+    @endif
+
+    {{-- Tes infos (écran 05) : qui s'inscrit, coordonnées complètes ; sans compte, qui inscrit --}}
     @if ($etape === 'participant')
+        @php
+            $sansCompte = $this->sansCompte;
+            $courseChoisie = $courseId ? $this->evenement->courses()->find($courseId) : null;
+        @endphp
         <form wire:submit="participantSuivant" novalidate>
-            <h1 class="font-display text-2xl text-vert">Pour qui ?</h1>
-            <p class="mt-1 mb-6 text-sm text-gris-texte">Tu peux inscrire plusieurs personnes dans la même commande : toi, tes enfants, un proche…</p>
+            <h1 class="font-display text-2xl text-vert">Tes infos</h1>
+            <p class="mt-1 mb-6 text-sm text-gris-texte">
+                @if ($courseChoisie)
+                    {{ $courseChoisie->nom }} &middot; <button type="button" wire:click="changerEpreuve" class="rfl-lien">changer d'épreuve</button>
+                @endif
+                @if ($sansCompte)
+                    <span class="block mt-1">Pas besoin de compte : tu pourras en créer un après le paiement. Déjà un compte ? <button type="button" wire:click="seConnecter" class="rfl-lien">Connecte-toi</button></span>
+                @endif
+            </p>
+
+            @error('courseId')
+                <div class="mb-5 rfl-alerte-erreur" role="alert">
+                    <p>{{ $message }}</p>
+                    <button type="button" wire:click="changerEpreuve" class="mt-2 rfl-lien">Choisir une autre épreuve</button>
+                </div>
+            @enderror
 
             <fieldset>
-                <legend class="sr-only">Participant</legend>
+                <legend class="mb-2 text-sm font-bold text-vert-sombre">Qui participe ?</legend>
                 <div class="space-y-2">
                     @foreach ($this->choixParticipants as $option)
                         <button type="button"
@@ -1161,7 +1498,43 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
             @error('choix') <p class="rfl-erreur">{{ $message }}</p> @enderror
 
             @if ($choix !== '')
-                <div class="mt-6 border-t border-bordure pt-6">
+                {{-- Sans compte, on inscrit quelqu'un d'autre : d'abord la personne qui inscrit (et paie). --}}
+                @if ($sansCompte && $choix === 'nouveau')
+                    <div class="mt-6 border-t border-bordure pt-6"><fieldset>
+                        <legend class="mb-1 font-display text-lg text-vert">Toi, qui inscris</legend>
+                        <p class="mb-4 text-sm text-gris-texte">Tu reçois la confirmation et restes le contact de la personne inscrite.</p>
+                        <div class="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                            <div>
+                                <label for="payeurPrenom" class="rfl-label">Ton prénom</label>
+                                <input wire:model="payeurPrenom" id="payeurPrenom" type="text" autocomplete="given-name" required class="rfl-champ">
+                                @error('payeurPrenom') <p class="rfl-erreur">{{ $message }}</p> @enderror
+                            </div>
+                            <div>
+                                <label for="payeurNom" class="rfl-label">Ton nom</label>
+                                <input wire:model="payeurNom" id="payeurNom" type="text" autocomplete="family-name" required class="rfl-champ">
+                                @error('payeurNom') <p class="rfl-erreur">{{ $message }}</p> @enderror
+                            </div>
+                        </div>
+                        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                            <div>
+                                <label for="payeurEmail" class="rfl-label">Ton email</label>
+                                <input wire:model="payeurEmail" id="payeurEmail" type="email" inputmode="email" autocomplete="email" required class="rfl-champ">
+                                @error('payeurEmail')
+                                    <p class="rfl-erreur">{{ $message }}</p>
+                                    @if ($compteExistant)<button type="button" wire:click="seConnecter" class="mt-1 rfl-btn px-4 py-2 text-sm">Me connecter</button>@endif
+                                @enderror
+                            </div>
+                            <div>
+                                <label for="payeurTelephone" class="rfl-label">Ton téléphone</label>
+                                <input wire:model="payeurTelephone" id="payeurTelephone" type="tel" inputmode="tel" autocomplete="tel" placeholder="06 12 34 56 78" required class="rfl-champ">
+                                @error('payeurTelephone') <p class="rfl-erreur">{{ $message }}</p> @enderror
+                            </div>
+                        </div>
+                    </fieldset></div>
+                @endif
+
+                <div class="mt-6 border-t border-bordure pt-6"><fieldset>
+                    <legend class="mb-4 font-display text-lg text-vert">{{ $choix === 'moi' ? 'Toi' : 'La personne inscrite' }}</legend>
                     <div class="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
                         <div>
                             <label for="prenom" class="rfl-label">Prénom</label>
@@ -1177,85 +1550,57 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
 
                     <label for="dateNaissance" class="rfl-label">Date de naissance</label>
                     <input wire:model="dateNaissance" id="dateNaissance" type="date" required min="1900-01-01" max="{{ now()->subDay()->toDateString() }}" class="rfl-champ" aria-describedby="naissance-aide">
-                    <p id="naissance-aide" class="mt-2 text-xs text-gris-texte">Les épreuves proposées dépendent de l'âge le jour de l'événement.</p>
+                    <p id="naissance-aide" class="mt-2 text-xs text-gris-texte">L'âge le jour de l'événement doit correspondre à l'épreuve.</p>
                     @error('dateNaissance') <p class="rfl-erreur">{{ $message }}</p> @enderror
 
                     <div class="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
-                        <div class="{{ $choix === 'moi' ? 'sm:col-span-2' : '' }}">
-                            <label for="telephone" class="rfl-label">Téléphone <span class="font-normal text-gris-texte">(facultatif)</span></label>
-                            <input wire:model="telephone" id="telephone" type="tel" inputmode="tel" autocomplete="{{ $choix === 'moi' ? 'tel' : 'off' }}" placeholder="06 12 34 56 78" class="rfl-champ">
+                        <div>
+                            <label for="email" class="rfl-label">Email</label>
+                            @if ($choix === 'moi' && auth()->check())
+                                <p id="email" class="rfl-champ flex items-center bg-fond text-gris-texte">{{ auth()->user()->email }}</p>
+                            @else
+                                <input wire:model="email" id="email" type="email" inputmode="email" autocomplete="{{ $choix === 'moi' ? 'email' : 'off' }}" @if ($choix === 'moi') required @endif class="rfl-champ" @if ($choix !== 'moi') aria-describedby="contact-aide" @endif>
+                            @endif
+                            @error('email')
+                                <p class="rfl-erreur">{{ $message }}</p>
+                                @if ($compteExistant)<button type="button" wire:click="seConnecter" class="mt-1 rfl-btn px-4 py-2 text-sm">Me connecter</button>@endif
+                            @enderror
+                        </div>
+                        <div>
+                            <label for="telephone" class="rfl-label">Téléphone</label>
+                            <input wire:model="telephone" id="telephone" type="tel" inputmode="tel" autocomplete="{{ $choix === 'moi' ? 'tel' : 'off' }}" placeholder="06 12 34 56 78" @if ($choix === 'moi') required @endif class="rfl-champ" @if ($choix !== 'moi') aria-describedby="contact-aide" @endif>
                             @error('telephone') <p class="rfl-erreur">{{ $message }}</p> @enderror
                         </div>
-                        @if ($choix !== 'moi')
-                            <div>
-                                <label for="email" class="rfl-label">Email <span class="font-normal text-gris-texte">(facultatif)</span></label>
-                                <input wire:model="email" id="email" type="email" inputmode="email" autocomplete="off" class="rfl-champ">
-                                @error('email') <p class="rfl-erreur">{{ $message }}</p> @enderror
-                            </div>
-                        @endif
                     </div>
-                    @if ($choix === 'moi')
-                        <p class="mt-2 text-xs text-gris-texte">Tes emails arrivent sur {{ auth()->user()->email }}.</p>
+                    @if ($choix !== 'moi')
+                        <p id="contact-aide" class="mt-2 text-xs text-gris-texte">Pour un enfant, laisse les tiens : laissés vides, ce sont ceux de la personne qui inscrit.</p>
                     @endif
-                </div>
+
+                    <div class="mt-4">
+                        <label for="adresse" class="rfl-label">Adresse</label>
+                        <input wire:model="adresse" id="adresse" type="text" autocomplete="{{ $choix === 'moi' ? 'street-address' : 'off' }}" required class="rfl-champ">
+                        @error('adresse') <p class="rfl-erreur">{{ $message }}</p> @enderror
+                    </div>
+                    <div class="mt-4 grid grid-cols-[8rem_1fr] gap-4">
+                        <div>
+                            <label for="codePostal" class="rfl-label">Code postal</label>
+                            <input wire:model="codePostal" id="codePostal" type="text" inputmode="numeric" autocomplete="{{ $choix === 'moi' ? 'postal-code' : 'off' }}" required maxlength="10" class="rfl-champ">
+                            @error('codePostal') <p class="rfl-erreur">{{ $message }}</p> @enderror
+                        </div>
+                        <div>
+                            <label for="ville" class="rfl-label">Ville</label>
+                            <input wire:model="ville" id="ville" type="text" autocomplete="{{ $choix === 'moi' ? 'address-level2' : 'off' }}" required class="rfl-champ">
+                            @error('ville') <p class="rfl-erreur">{{ $message }}</p> @enderror
+                        </div>
+                    </div>
+                </fieldset></div>
             @endif
 
             <div class="mt-8 flex items-center justify-between">
-                <button type="button" wire:click="retour" class="rfl-lien">{{ $this->panier->isNotEmpty() ? 'Voir ma commande' : 'Retour' }}</button>
+                <button type="button" wire:click="retour" class="rfl-lien">Retour</button>
                 <button type="submit" class="rfl-btn" @disabled($choix === '') wire:loading.attr="disabled">Continuer</button>
             </div>
         </form>
-    @endif
-
-    {{-- Épreuve (écran 02) --}}
-    @if ($etape === 'epreuve' && $this->participant)
-        <h1 class="font-display text-2xl text-vert">{{ $this->estMoi ? 'Choisis ton épreuve' : 'Quelle épreuve pour '.$this->participant->user->prenom.' ?' }}</h1>
-        <p class="mt-1 mb-6 text-sm text-gris-texte">{{ $this->evenement->nom }} &middot; {{ $this->evenement->date_evenement->translatedFormat('l j F Y') }}</p>
-
-        @error('courseId') <p class="mb-4 rfl-alerte-erreur" role="alert">{{ $message }}</p> @enderror
-
-        @if ($this->courses->isEmpty())
-            <p class="rounded-2xl bg-moutarde/15 px-4 py-3 text-sm text-vert-sombre">Aucune épreuve n'est ouverte {{ $this->estMoi ? 'à ton âge' : 'à l\'âge de '.$this->participant->user->prenom }} ({{ $this->participant->ageAu($this->evenement->date_evenement) }} ans le jour J). Vérifie la date de naissance.</p>
-        @else
-            <div class="space-y-3" role="radiogroup" aria-label="Épreuves">
-                @foreach ($this->courses as $course)
-                    @php($indisponible = $course->complet || $course->prix === null || ! $course->ouverte)
-                    <div wire:key="course-{{ $course->id }}">
-                    <button type="button"
-                        role="radio"
-                        aria-checked="{{ $courseId === $course->id ? 'true' : 'false' }}"
-                        wire:click="choisirCourse({{ $course->id }})"
-                        @disabled($indisponible)
-                        class="w-full rounded-2xl border-2 p-4 text-left transition-colors focus-visible:outline-2 focus-visible:outline-vert {{ $indisponible ? 'cursor-not-allowed border-bordure opacity-50' : ($courseId === $course->id ? 'border-vert bg-vert-clair' : 'border-bordure hover:border-vert/50') }}">
-                        <div class="flex items-center justify-between gap-3">
-                            <div>
-                                <p class="font-display text-vert">{{ $course->nom }}</p>
-                                <p class="text-sm text-gris-texte">
-                                    Départ {{ $course->depart }}@if ($course->distance) &middot; {{ $course->distance }}@endif
-                                    &middot; {{ $course->prix === null ? 'Tarif indisponible' : $this->euros($course->prix) }}
-                                </p>
-                            </div>
-                            @if ($course->complet)
-                                <span class="shrink-0 rounded-full bg-bordure px-3 py-1 text-sm font-bold text-gris-texte">Complet</span>
-                            @elseif ($course->etatDates)
-                                <span class="shrink-0 rounded-full bg-bordure px-3 py-1 text-sm font-bold text-gris-texte">{{ $course->etatDates }}</span>
-                            @elseif ($course->peuDePlaces)
-                                <span class="shrink-0 rounded-full bg-moutarde/20 px-3 py-1 text-sm font-bold text-vert-sombre">Plus que {{ $course->restantes }} {{ $course->restantes > 1 ? 'places' : 'place' }}</span>
-                            @endif
-                        </div>
-                    </button>
-                    @if ($course->parcours)
-                        <a href="{{ $course->parcours }}" target="_blank" rel="noopener" class="mt-1 ml-4 inline-block rfl-lien text-sm">Voir le parcours {{ $course->nom }} (PDF)</a>
-                    @endif
-                    </div>
-                @endforeach
-            </div>
-        @endif
-
-        <div class="mt-8 flex items-center justify-between">
-            <button type="button" wire:click="retour" class="rfl-lien">Retour</button>
-            <button type="button" wire:click="epreuveSuivant" @disabled(! $courseId) wire:loading.attr="disabled" class="rfl-btn">Continuer</button>
-        </div>
     @endif
 
     {{-- Documents (écran 06), en volets : décharge, questionnaire de santé (mineurs), conditions --}}
@@ -1279,7 +1624,7 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
                 {{ $pour ? "En tant que responsable, tu remplis la décharge pour {$pour}. " : '' }}Toutes les cases sont obligatoires.
             </p>
 
-            <x-questionnaire-decharge class="mt-6" :questions="$this->questionsDecharge" :evenement="$this->evenement" :signataire="auth()->user()->nom.' '.auth()->user()->prenom" />
+            <x-questionnaire-decharge class="mt-6" :questions="$this->questionsDecharge" :evenement="$this->evenement" :signataire="$this->signataire" />
 
             @if ($errors->has('reponsesDecharge.*'))
                 <p class="mt-6 rfl-alerte-erreur" role="alert">Il manque des cases à cocher : elles sont signalées plus haut.</p>

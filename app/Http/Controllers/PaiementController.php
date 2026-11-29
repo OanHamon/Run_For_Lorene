@@ -7,6 +7,7 @@ use App\Models\Paiement;
 use App\Services\Paiement\AbandonnerCommande;
 use App\Services\Paiement\DemarrerPaiement;
 use App\Services\Paiement\EnregistrerPaiement;
+use App\Support\PayeurTunnel;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -75,7 +76,7 @@ class PaiementController extends Controller
         $donSeul = $commande->inscriptions()->doesntExist();
 
         if (! $abandonner($commande)) {
-            return redirect()->route('espace')
+            return redirect()->route(PayeurTunnel::user()?->mot_de_passe ? 'espace' : 'home')
                 ->with('erreur', 'Cette commande ne peut plus être modifiée : un paiement est peut-être en cours de validation.');
         }
 
@@ -110,9 +111,10 @@ class PaiementController extends Controller
         };
     }
 
+    /** Le compte connecté, ou la personne qui s'inscrit sans compte (même visite). */
     private function autoriser(Request $request, Commande $commande): void
     {
-        abort_unless($commande->id_user === $request->user()->id_user, 404);
+        abort_unless(PayeurTunnel::possede($commande), 404);
     }
 
     private function autoriserSimulation(Request $request, Paiement $paiement): void
