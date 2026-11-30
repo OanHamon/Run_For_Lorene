@@ -13,6 +13,7 @@ use App\Http\Controllers\ParcoursController;
 use App\Http\Controllers\PosteRetraitController;
 use App\Http\Controllers\StripeWebhookController;
 use App\Http\Controllers\TexteLegalController;
+use App\Http\Controllers\VisuelOptionController;
 use Illuminate\Support\Facades\Route;
 use Livewire\Volt\Volt;
 
@@ -20,6 +21,7 @@ Route::get('/', AccueilController::class)->name('home');
 Route::get('textes/{type}', TexteLegalController::class)->name('textes.show');
 Route::get('infos/{page}', PageController::class)->name('pages.show');
 Route::get('parcours/{course}', ParcoursController::class)->whereNumber('course')->middleware('throttle:60,1')->name('parcours.show');
+Route::get('options/{option}/visuel', VisuelOptionController::class)->whereNumber('option')->middleware('throttle:120,1')->name('options.visuel');
 
 // Compte créé par l'association : la personne choisit son mot de passe depuis le lien reçu par email.
 Route::get('activation/{user}', [ActivationController::class, 'show'])->middleware('throttle:30,1')->name('compte.activation');

@@ -85,6 +85,9 @@
         @if ($retrait = $inscription->evenement->retraitEnClair())
             <div style="margin-bottom: 2mm;"><strong>Bracelets et t-shirts :</strong> {{ $retrait }}.</div>
         @endif
+        @foreach ($inscription->declinaisons as $choix)
+            <div style="margin-bottom: 2mm;"><strong>Ton {{ mb_strtolower($choix->declinaison->optionEvenement->libelle) }} :</strong> taille {{ $choix->declinaison->libelle }}, à récupérer avec ton bracelet.</div>
+        @endforeach
         <table>
             <tr><td style="width: 7mm;"><div class="num">1</div></td><td>Présente ce billet, imprimé ou sur ton téléphone.</td></tr>
             <tr><td><div class="num">2</div></td><td>Un ou une bénévole scanne ton empreinte. Si elle ne passe pas, il ou elle scanne le QR code de secours.</td></tr>

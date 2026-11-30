@@ -19,7 +19,7 @@ class PasserelleStripe implements Passerelle
 
     public function creerSession(Commande $commande, Paiement $paiement): array
     {
-        $commande->loadMissing('inscriptions.participant.user', 'inscriptions.tarif.course', 'don', 'user');
+        $commande->loadMissing('inscriptions.participant.user', 'inscriptions.tarif.course', 'inscriptions.declinaisons.declinaison.optionEvenement', 'don', 'user');
 
         $lignes = [];
 
@@ -28,6 +28,14 @@ class PasserelleStripe implements Passerelle
                 "{$inscription->tarif->course->nom} · {$inscription->participant->user->prenom} {$inscription->participant->user->nom}",
                 (float) $inscription->prix_paye,
             );
+
+            foreach ($inscription->declinaisons as $choix) {
+                $lignes[] = $this->ligne(
+                    "{$choix->declinaison->optionEvenement->libelle} {$choix->declinaison->libelle} · {$inscription->participant->user->prenom}",
+                    (float) $choix->prix_unitaire,
+                    $choix->quantite,
+                );
+            }
         }
 
         if ($commande->don && (float) $commande->don->montant > 0) {
@@ -177,10 +185,10 @@ class PasserelleStripe implements Passerelle
     }
 
     /** @return array<string, mixed> */
-    private function ligne(string $libelle, float $montant): array
+    private function ligne(string $libelle, float $montant, int $quantite = 1): array
     {
         return [
-            'quantity' => 1,
+            'quantity' => $quantite,
             'price_data' => [
                 'currency' => 'eur',
                 'unit_amount' => (int) round($montant * 100),

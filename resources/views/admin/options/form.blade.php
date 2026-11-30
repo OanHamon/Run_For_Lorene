@@ -18,13 +18,30 @@
     </x-admin.titre>
 
     <div class="grid gap-6 xl:grid-cols-5">
-        <form method="POST" action="{{ $nouvelle ? route('admin.options.store', $evenement) : route('admin.options.update', $option) }}" class="rfl-carte self-start p-6 xl:col-span-2">
+        <form method="POST" action="{{ $nouvelle ? route('admin.options.store', $evenement) : route('admin.options.update', $option) }}" enctype="multipart/form-data" class="rfl-carte self-start p-6 xl:col-span-2">
             @csrf
             @unless ($nouvelle) @method('PUT') @endunless
             <fieldset @disabled(! $peutModifier) class="space-y-4">
                 <legend class="mb-4 font-display text-vert">Option</legend>
                 <x-admin.champ name="libelle" label="Libellé" :value="$option->libelle" required maxlength="100" />
-                <x-admin.champ name="prix" label="Prix (€)" type="number" step="0.01" min="0" :value="$option->prix" required aide="0 : offert avec l'inscription." />
+                <x-admin.champ name="prix" label="Prix (€)" type="number" step="0.01" min="0" :value="$option->prix" required aide="Ajouté au prix de l'épreuve. 0 : offert avec l'inscription." />
+                <label class="flex items-start gap-3 text-sm text-vert-sombre">
+                    <input type="hidden" name="incluse_par_defaut" value="0">
+                    <input type="checkbox" name="incluse_par_defaut" value="1" @checked(old('incluse_par_defaut', $option->incluse_par_defaut)) class="mt-0.5 h-4 w-4 rounded border-bordure text-vert focus:ring-vert">
+                    <span>Incluse par défaut : cochée dans l'inscription, on peut la retirer. Le prix des épreuves s'affiche alors « t-shirt inclus ».</span>
+                </label>
+
+                <div>
+                    <p class="rfl-label">Visuel</p>
+                    @if ($option->aUnVisuel())
+                        <img src="{{ route('options.visuel', $option) }}" alt="Visuel actuel de {{ $option->libelle }}" class="mb-2 max-h-40 rounded-2xl ring-1 ring-bordure">
+                        <label class="mb-2 inline-flex items-center gap-2 text-sm text-vert-sombre">
+                            <input type="checkbox" name="retirer_visuel" value="1" class="h-4 w-4 rounded border-bordure text-vert focus:ring-vert">
+                            Retirer le visuel
+                        </label>
+                    @endif
+                    <x-admin.champ name="visuel_fichier" :label="$option->aUnVisuel() ? 'Remplacer l\'image' : 'Image (JPG, PNG ou WebP, 4 Mo max.)'" type="file" accept="image/jpeg,image/png,image/webp" aide="Montrée dans l'inscription, au choix de la taille." />
+                </div>
             </fieldset>
             @if ($peutModifier)
                 <button type="submit" class="mt-6 rfl-btn w-full px-6 py-3">{{ $nouvelle ? "Créer l'option" : 'Enregistrer' }}</button>

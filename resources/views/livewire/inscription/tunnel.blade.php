@@ -4,6 +4,8 @@ use App\Models\Commande;
 use App\Models\Course;
 use App\Models\Evenement;
 use App\Models\Inscription;
+use App\Models\InscriptionDeclinaison;
+use App\Models\OptionEvenement;
 use App\Models\Participant;
 use App\Models\QuestionSante;
 use App\Models\TexteLegal;
@@ -51,16 +53,15 @@ use Livewire\Volt\Component;
  * inscriptions redeviennent des brouillons et on reprend au récapitulatif.
  */
 new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lorène'])] class extends Component {
+    /** Étapes affichées (le paiement, chez Stripe, vient en dernier). Le t-shirt, seulement s'il est proposé. */
     public const ETAPES = [
-        'epreuve' => [1, 'Épreuve'],
-        'participant' => [2, 'Tes infos'],
-        'documents' => [3, 'Documents'],
-        'don' => [4, 'Don'],
-        'recap' => [5, 'Récapitulatif'],
+        'epreuve' => 'Épreuve',
+        'participant' => 'Tes infos',
+        'documents' => 'Documents',
+        'tshirt' => 'T-shirt',
+        'don' => 'Don',
+        'recap' => 'Récapitulatif',
     ];
-
-    /** Le paiement (chez Stripe) est la dernière étape. */
-    public const NB_ETAPES = 6;
 
     /** Champs de l'étape Documents, propres à chaque participant. */
     private const CHAMPS_DOCUMENTS = [
@@ -106,6 +107,11 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
     public string $payeurEmail = '';
 
     public string $payeurTelephone = '';
+
+    // T-shirt (option du tunnel) : pris ou non, et taille (id_declinaison).
+    public bool $tshirtPris = false;
+
+    public ?int $tshirtTaille = null;
 
     /** Email saisi déjà associé à un compte : on propose de se connecter. */
     #[Locked]
@@ -331,7 +337,7 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
     #[Computed]
     public function panier(): Collection
     {
-        return Inscription::with('participant.user', 'tarif.course')
+        return Inscription::with('participant.user', 'tarif.course', 'declinaisons.declinaison.optionEvenement')
             ->where('id_evenement', $this->evenement->id_evenement)
             ->where('statut', Inscription::BROUILLON)
             ->whereIn('id_participant', $this->mesParticipants()->pluck('id_user'))
@@ -483,7 +489,39 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
     #[Computed]
     public function totalPanier(): float
     {
-        return round($this->panier->sum(fn (Inscription $i) => (float) ($this->tarifActuel($i)?->montant ?? $i->tarif->montant)) + $this->montantDon(), 2);
+        return round($this->panier->sum(fn (Inscription $i) => (float) ($this->tarifActuel($i)?->montant ?? $i->tarif->montant) + $this->montantOptions($i)) + $this->montantDon(), 2);
+    }
+
+    /** L'option proposée dans le tunnel (le t-shirt), null si aucune. */
+    #[Computed]
+    public function tshirt(): ?OptionEvenement
+    {
+        return OptionEvenement::duTunnel($this->evenement);
+    }
+
+    /** Supplément affiché avec le prix des épreuves quand le t-shirt est inclus par défaut. */
+    #[Computed]
+    public function supplementInclus(): float
+    {
+        return $this->tshirt?->incluse_par_defaut ? (float) $this->tshirt->prix : 0.0;
+    }
+
+    /** @return array<string, array{int, string}> numéro et libellé de chaque étape affichée */
+    #[Computed]
+    public function etapes(): array
+    {
+        $etapes = $this->tshirt ? self::ETAPES : array_diff_key(self::ETAPES, ['tshirt' => true]);
+        $numero = 0;
+
+        return array_map(function ($libelle) use (&$numero) {
+            return [++$numero, $libelle];
+        }, $etapes);
+    }
+
+    /** Options choisies pour une inscription, au prix du jour. */
+    private function montantOptions(Inscription $i): float
+    {
+        return (float) $i->declinaisons->sum(fn ($c) => (float) $c->declinaison->optionEvenement->prix * $c->quantite);
     }
 
     /** Problèmes bloquants du panier (âge, places, tarif…), par inscription. */
@@ -542,7 +580,7 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
      */
     public function retour(): bool
     {
-        if (! in_array($this->etape, ['epreuve', 'documents', 'don', 'recap', 'participant', 'compte'], true)) {
+        if (! in_array($this->etape, ['epreuve', 'documents', 'tshirt', 'don', 'recap', 'participant', 'compte'], true)) {
             return false;
         }
 
@@ -552,7 +590,9 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
             'documents' => ($precedent = $this->volets[array_search($this->volet, $this->volets, true) - 1] ?? null)
                 ? $this->allerVolet($precedent, 'arriere')
                 : $this->aller('participant', 'arriere'),
+            'tshirt' => $this->allerVolet('conditions', 'arriere'),
             'don' => match (true) {
+                $this->inscriptionId && $this->tshirt => $this->aller('tshirt', 'arriere'),
                 (bool) $this->inscriptionId => $this->allerVolet('conditions', 'arriere'),
                 $this->donSeul && $this->panier->isEmpty() => $this->redirectRoute('home'),
                 default => $this->aller('recap', 'arriere'),
@@ -572,7 +612,7 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
     /** Nouvelle personne à inscrire : on repart du choix de l'épreuve. */
     private function allerEpreuve(): void
     {
-        $this->reset('choix', 'prenom', 'nom', 'dateNaissance', 'telephone', 'email', 'adresse', 'codePostal', 'ville', 'courseId', 'compteExistant', ...self::CHAMPS_DOCUMENTS);
+        $this->reset('choix', 'prenom', 'nom', 'dateNaissance', 'telephone', 'email', 'adresse', 'codePostal', 'ville', 'courseId', 'compteExistant', 'tshirtPris', 'tshirtTaille', ...self::CHAMPS_DOCUMENTS);
         $this->participantId = null;
         $this->inscriptionId = null;
         unset($this->participant, $this->courses, $this->estMoi);
@@ -620,6 +660,17 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
         $this->chargerAdresse($participant);
         $this->courseId = $inscription->tarif->id_course;
         $this->chargerConsentements($inscription);
+        $this->chargerTshirt($inscription);
+    }
+
+    /** Choix de t-shirt déjà fait, sinon le réglage de l'option (coché par défaut ou non). */
+    private function chargerTshirt(Inscription $inscription): void
+    {
+        $option = $this->tshirt;
+        $choix = $option ? $inscription->declinaisons()->whereIn('id_declinaison', $option->declinaisons->pluck('id_declinaison'))->first() : null;
+
+        $this->tshirtPris = $choix ? true : (bool) $option?->incluse_par_defaut;
+        $this->tshirtTaille = $choix?->id_declinaison;
     }
 
     private function chargerConsentements(Inscription $inscription): void
@@ -642,11 +693,18 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
     {
         $inscription = $this->panier->firstWhere('id_inscription', $idInscription);
 
-        if (! $inscription || ! in_array($etape, ['participant', 'epreuve', 'documents'], true)) {
+        if (! $inscription || ! in_array($etape, ['participant', 'epreuve', 'documents', 'tshirt'], true)) {
             return;
         }
 
         $this->chargerInscription($inscription);
+
+        if ($etape === 'tshirt') {
+            $this->tshirt ? $this->aller('tshirt', 'arriere') : null;
+
+            return;
+        }
+
         $etape === 'documents' ? $this->allerVolet('decharge', 'arriere') : $this->aller($etape, 'arriere');
     }
 
@@ -1054,6 +1112,7 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
 
         $this->inscriptionId = $inscription->id_inscription;
         $this->chargerConsentements($inscription);
+        $this->chargerTshirt($inscription);
         unset($this->panier, $this->totalPanier, $this->alertesPanier, $this->volets, $this->participantMineur);
 
         // Les documents se relisent à chaque passage (préremplis s'ils ont déjà été remplis).
@@ -1118,8 +1177,68 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
             // Volet sauté (reprise, changement d'âge) : on y retourne avant de quitter l'étape.
             $this->allerVolet($manquant, 'arriere');
         } else {
-            $this->aller(session()->has('tunnel.don') ? 'recap' : 'don');
+            $this->aller($this->tshirt ? 'tshirt' : (session()->has('tunnel.don') ? 'recap' : 'don'));
         }
+    }
+
+    // ------------------------------------------------------------------
+    // Étape T-shirt : inclus par défaut (on peut le retirer), taille, visuel et retrait
+    // ------------------------------------------------------------------
+
+    public function choisirTaille(int $id): void
+    {
+        $this->tshirtTaille = $id;
+        $this->tshirtPris = true;
+        $this->resetErrorBag('tshirtTaille');
+    }
+
+    public function tshirtSuivant(): void
+    {
+        $inscription = $this->inscriptionEnCours();
+        $option = $this->tshirt;
+        abort_unless($option, 403);
+
+        $taille = null;
+
+        if ($this->tshirtPris) {
+            $this->validate(['tshirtTaille' => 'required|integer'], ['tshirtTaille.required' => 'Choisis une taille, ou indique que tu ne prends pas de t-shirt.']);
+
+            $taille = $option->declinaisons->firstWhere('id_declinaison', $this->tshirtTaille);
+
+            if (! $taille) {
+                $this->addError('tshirtTaille', 'Choisis une taille dans la liste.');
+
+                return;
+            }
+
+            if ($taille->epuisee()) {
+                $this->addError('tshirtTaille', "Plus de taille {$taille->libelle} : choisis-en une autre.");
+
+                return;
+            }
+        }
+
+        DB::transaction(function () use ($inscription, $option, $taille) {
+            InscriptionDeclinaison::where('id_inscription', $inscription->id_inscription)
+                ->whereIn('id_declinaison', $option->declinaisons->pluck('id_declinaison'))
+                ->delete();
+
+            if ($taille) {
+                InscriptionDeclinaison::create([
+                    'id_inscription' => $inscription->id_inscription,
+                    'id_declinaison' => $taille->id_declinaison,
+                    'quantite' => 1,
+                    'prix_unitaire' => $option->prix,
+                ]);
+            }
+        });
+
+        if (! $taille) {
+            $this->tshirtTaille = null;
+        }
+
+        unset($this->panier, $this->totalPanier, $this->alertesPanier);
+        $this->aller(session()->has('tunnel.don') ? 'recap' : 'don');
     }
 
     public function dechargeSuivant(): void
@@ -1328,14 +1447,15 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
         },
     }">
     @php
-        [$numero, $libelle] = $donSeul ? [null, null] : ($this::ETAPES[$etape] ?? [null, null]);
+        [$numero, $libelle] = $donSeul ? [null, null] : ($this->etapes[$etape] ?? [null, null]);
+        $nbEtapes = count($this->etapes) + 1;
     @endphp
 
     @if ($numero)
         <div class="mb-6">
-            <p class="mb-2 text-sm text-gris-texte">Étape {{ $numero }} sur {{ $this::NB_ETAPES }} &middot; {{ $libelle }}</p>
-            <div class="h-1.5 w-full overflow-hidden rounded-full bg-bordure" role="progressbar" aria-valuemin="1" aria-valuemax="{{ $this::NB_ETAPES }}" aria-valuenow="{{ $numero }}" aria-label="Progression de l'inscription">
-                <div class="h-full rounded-full bg-vert transition-all duration-300" style="width: {{ round($numero / $this::NB_ETAPES * 100) }}%"></div>
+            <p class="mb-2 text-sm text-gris-texte">Étape {{ $numero }} sur {{ $nbEtapes }} &middot; {{ $libelle }}</p>
+            <div class="h-1.5 w-full overflow-hidden rounded-full bg-bordure" role="progressbar" aria-valuemin="1" aria-valuemax="{{ $nbEtapes }}" aria-valuenow="{{ $numero }}" aria-label="Progression de l'inscription">
+                <div class="h-full rounded-full bg-vert transition-all duration-300" style="width: {{ round($numero / $nbEtapes * 100) }}%"></div>
             </div>
         </div>
     @endif
@@ -1418,7 +1538,7 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
                                 <p class="text-sm text-gris-texte">
                                     Départ {{ $course->depart }}@if ($course->distance) &middot; {{ $course->distance }}@endif
                                     @unless ($this->participant) &middot; {{ $course->public }}@endunless
-                                    &middot; {{ $course->prix === null ? 'Tarif indisponible' : ($course->plusieursTarifs ? 'dès ' : '').$this->euros($course->prix) }}
+                                    &middot; {{ $course->prix === null ? 'Tarif indisponible' : ($course->plusieursTarifs ? 'dès ' : '').$this->euros($course->prix + $this->supplementInclus).($this->supplementInclus > 0 ? ' t-shirt inclus' : '') }}
                                 </p>
                             </div>
                             @if ($course->complet)
@@ -1605,9 +1725,9 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
 
     {{-- Documents (écran 06), en volets : décharge, questionnaire de santé (mineurs), conditions --}}
     @if ($etape === 'documents' && $this->participant)
-        @php($pour = $this->estMoi ? null : $this->participant->user->prenom)
-        @php($rang = array_search($volet, $this->volets, true))
-        @php($nbVolets = count($this->volets))
+        @php $pour = $this->estMoi ? null : $this->participant->user->prenom; @endphp
+        @php $rang = array_search($volet, $this->volets, true); @endphp
+        @php $nbVolets = count($this->volets); @endphp
 
         <div class="mb-4 flex items-center gap-3" aria-live="polite">
             <p class="shrink-0 text-xs font-bold text-gris-texte">{{ $pour ? "Les documents de {$pour}" : 'Tes documents' }} &middot; {{ $rang + 1 }} sur {{ $nbVolets }}</p>
@@ -1718,6 +1838,64 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
     @endif
 
     {{-- Don (écran 07) --}}
+    {{-- T-shirt : inclus par défaut, on peut le retirer ; taille, visuel et retrait --}}
+    @if ($etape === 'tshirt' && $this->tshirt && $this->participant)
+        @php
+            $option = $this->tshirt;
+            $pourQui = $this->estMoi ? 'ton' : 'le';
+            $retrait = $this->evenement->retraitEnClair();
+        @endphp
+        <h1 class="font-display text-2xl text-vert">{{ $this->estMoi ? 'Ton t-shirt' : 'Le t-shirt de '.$this->participant->user->prenom }}</h1>
+        <p class="mt-1 mb-6 text-sm text-gris-texte">
+            @if ($option->incluse_par_defaut)
+                Il est inclus avec l'inscription{{ (float) $option->prix > 0 ? ' ('.$this->euros((float) $option->prix).')' : '' }} : choisis {{ $pourQui }} taille, ou retire-le.
+            @else
+                {{ $option->libelle }} de l'événement{{ (float) $option->prix > 0 ? ', '.$this->euros((float) $option->prix) : ', offert' }} : à toi de voir.
+            @endif
+        </p>
+
+        @if ($option->aUnVisuel())
+            <img src="{{ route('options.visuel', $option) }}" alt="{{ $option->libelle }} de {{ $this->evenement->nom }}" class="mx-auto mb-6 max-h-64 w-auto rounded-3xl ring-1 ring-bordure">
+        @endif
+
+        <fieldset @disabled(! $tshirtPris)>
+            <legend class="mb-2 text-sm font-bold text-vert-sombre">Taille</legend>
+            <div class="grid grid-cols-3 gap-2 sm:grid-cols-5" role="radiogroup" aria-label="Taille du t-shirt">
+                @foreach ($option->declinaisons as $taille)
+                    @php $epuisee = $taille->epuisee(); @endphp
+                    <button type="button" role="radio" wire:key="taille-{{ $taille->id_declinaison }}"
+                        aria-checked="{{ $tshirtPris && $tshirtTaille === $taille->id_declinaison ? 'true' : 'false' }}"
+                        wire:click="choisirTaille({{ $taille->id_declinaison }})"
+                        @disabled($epuisee)
+                        @class([
+                            'rounded-2xl border-2 px-3 py-3 text-center font-display transition-colors focus-visible:outline-2 focus-visible:outline-vert',
+                            'cursor-not-allowed border-bordure text-gris-texte line-through opacity-50' => $epuisee,
+                            'border-vert bg-vert-clair text-vert' => ! $epuisee && $tshirtPris && $tshirtTaille === $taille->id_declinaison,
+                            'border-bordure text-vert-sombre hover:border-vert/50' => ! $epuisee && ! ($tshirtPris && $tshirtTaille === $taille->id_declinaison),
+                        ])>
+                        {{ $taille->libelle }}
+                        @if ($epuisee)<span class="sr-only">(épuisée)</span>@endif
+                    </button>
+                @endforeach
+            </div>
+        </fieldset>
+        @error('tshirtTaille') <p class="rfl-erreur">{{ $message }}</p> @enderror
+
+        <label class="mt-5 flex items-start gap-3 text-sm text-vert-sombre">
+            <input type="checkbox" wire:model.live="tshirtPris" class="mt-0.5 h-5 w-5 shrink-0 rounded border-bordure text-vert focus:ring-vert">
+            <span>{{ $option->incluse_par_defaut ? 'Je prends le t-shirt' : 'Je veux le t-shirt' }}@if ((float) $option->prix > 0) <span class="text-gris-texte">({{ $option->incluse_par_defaut ? 'décoche pour retirer '.$this->euros((float) $option->prix) : '+ '.$this->euros((float) $option->prix) }})</span>@endif</span>
+        </label>
+
+        <p class="mt-6 rounded-2xl bg-vert-clair px-4 py-3 text-sm text-vert">
+            {{ $retrait ? "À récupérer avec le bracelet au retrait : {$retrait}." : 'À récupérer avec le bracelet au retrait : la date et le lieu te seront communiqués.' }}
+        </p>
+
+        <div class="mt-8 flex items-center justify-between">
+            <button type="button" wire:click="retour" class="rfl-lien">Retour</button>
+            <button type="button" wire:click="tshirtSuivant" wire:loading.attr="disabled" @disabled($tshirtPris && ! $tshirtTaille) class="rfl-btn">Continuer</button>
+        </div>
+    @endif
+
     @if ($etape === 'don')
         <form wire:submit="donSuivant" novalidate>
             @if ($donSeul && $this->panier->isEmpty())
@@ -1784,6 +1962,13 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
                         </div>
                         <p class="shrink-0 font-display text-vert">{{ $this->euros((float) ($this->tarifActuel($i)?->montant ?? $i->tarif->montant)) }}</p>
                     </div>
+                    @if ($this->tshirt)
+                        @php $choixTshirt = $i->declinaisons->first(); @endphp
+                        <div class="mt-1 flex items-start justify-between gap-3 text-sm">
+                            <p class="text-vert-sombre">{{ $choixTshirt ? $choixTshirt->declinaison->optionEvenement->libelle.' taille '.$choixTshirt->declinaison->libelle : 'Sans t-shirt' }}</p>
+                            @if ($choixTshirt)<p class="shrink-0 text-vert-sombre">{{ (float) $choixTshirt->declinaison->optionEvenement->prix > 0 ? $this->euros((float) $choixTshirt->declinaison->optionEvenement->prix) : 'offert' }}</p>@endif
+                        </div>
+                    @endif
                     @if ($i->consentementsComplets() && ! $i->questionnaireManquant())
                         <p class="mt-2 text-sm text-gris-texte">{{ $i->santeRequise() ? 'Décharge, questionnaire de santé et conditions remplis' : 'Décharge et conditions remplies' }}</p>
                     @endif
@@ -1794,6 +1979,9 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
                         <button type="button" wire:click="modifier({{ $i->id_inscription }}, 'participant')" class="rfl-lien">Participant</button>
                         <button type="button" wire:click="modifier({{ $i->id_inscription }}, 'epreuve')" class="rfl-lien">Épreuve</button>
                         <button type="button" wire:click="modifier({{ $i->id_inscription }}, 'documents')" class="rfl-lien">Documents</button>
+                        @if ($this->tshirt)
+                            <button type="button" wire:click="modifier({{ $i->id_inscription }}, 'tshirt')" class="rfl-lien">T-shirt</button>
+                        @endif
                         <button type="button" wire:click="retirer({{ $i->id_inscription }})" wire:confirm="Retirer {{ $i->participant->user->prenom }} de la commande ?" class="font-bold text-erreur hover:underline">Retirer</button>
                     </div>
                 </div>

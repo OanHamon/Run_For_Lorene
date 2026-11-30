@@ -14,6 +14,10 @@
             <p class="flex items-center gap-2 {{ $grande ? 'text-base font-bold' : 'text-sm' }} text-vert-sombre"><x-course-couleur :course="$i->tarif->course" :taille="$grande ? 'h-5 w-5' : 'h-3 w-3'" />{{ $i->tarif->course->nom }}</p>
             <div class="mt-2 flex flex-wrap gap-2">
                 @if ($estMineur)<span class="rfl-badge bg-moutarde text-vert-sombre">Mineur · {{ $i->participant->ageAu($ecran['evenement']->date_evenement) }} ans</span>@endif
+                {{-- T-shirt à remettre avec le bracelet (lot C) --}}
+                @foreach ($i->declinaisons as $choix)
+                    <span class="rfl-badge bg-vert-clair text-vert">{{ $choix->declinaison->optionEvenement->libelle }} {{ $choix->declinaison->libelle }}</span>
+                @endforeach
                 @if ($remis)
                     <span class="rfl-badge bg-vert-clair text-vert">Déjà remis</span>
                 @elseif ($i->statut !== \App\Models\Inscription::VALIDEE)

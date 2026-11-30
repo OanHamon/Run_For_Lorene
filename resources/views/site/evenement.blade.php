@@ -121,6 +121,7 @@
                                 $restantes = $course->placesRestantes();
                                 $complet = $restantes !== null && $restantes <= 0;
                                 $prix = $course->tarifs->filter(fn ($t) => $t->valide_du->lte(today()) && $t->valide_au->gte(today()))->min('montant');
+                                $prix = $prix !== null ? (float) $prix + ($supplement ?? 0) : null;
                                 $public = match (true) {
                                     $course->age_min && $course->age_max => "{$course->age_min} à {$course->age_max} ans",
                                     (bool) $course->age_min => "Dès {$course->age_min} ans",
@@ -138,7 +139,7 @@
                                 </td>
                                 <td class="px-6 py-4 text-vert-sombre max-md:p-0"><span class="text-gris-texte md:hidden">Départ </span>{{ \Illuminate\Support\Carbon::parse($course->heure_depart)->format('G\hi') }}</td>
                                 <td class="px-6 py-4 text-vert-sombre max-md:p-0">{{ $public }}</td>
-                                <td class="px-6 py-4 font-bold max-md:p-0 {{ $complet ? 'text-vert-sombre' : 'text-vert' }}">{{ $prix !== null ? number_format((float) $prix, fmod((float) $prix, 1.0) == 0.0 ? 0 : 2, ',', ' ').' €' : '–' }}</td>
+                                <td class="px-6 py-4 font-bold max-md:p-0 {{ $complet ? 'text-vert-sombre' : 'text-vert' }}">{{ $prix !== null ? number_format((float) $prix, fmod((float) $prix, 1.0) == 0.0 ? 0 : 2, ',', ' ').' €' : '–' }}@if ($prix !== null && ($supplement ?? 0) > 0)<span class="block text-xs font-normal text-gris-texte">t-shirt inclus</span>@endif</td>
                                 <td class="px-6 py-4 text-vert-sombre max-md:p-0">
                                     @if ($complet)
                                         Complet

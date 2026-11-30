@@ -4,9 +4,11 @@ namespace App\Services\Inscriptions;
 
 use App\Models\Commande;
 use App\Models\Course;
+use App\Models\Declinaison;
 use App\Models\Don;
 use App\Models\Evenement;
 use App\Models\Inscription;
+use App\Models\InscriptionDeclinaison;
 use App\Models\User;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -44,6 +46,8 @@ class PasserCommande
 
             $lignes = [];
             $demandesParCourse = [];
+            $demandesParTaille = [];
+            $options = 0.0;
 
             foreach ($brouillons as $inscription) {
                 $inscription = Inscription::whereKey($inscription->id_inscription)->lockForUpdate()->first();
@@ -80,10 +84,31 @@ class PasserCommande
                 }
 
                 $lignes[] = [$inscription, $this->eligibilite->tarif($participant, $course, $evenement)];
+
+                // Options choisies (le t-shirt) : de cet événement, taille encore disponible, prix du jour.
+                foreach ($inscription->declinaisons()->get() as $choix) {
+                    $taille = Declinaison::with('optionEvenement')->whereKey($choix->id_declinaison)->lockForUpdate()->first();
+
+                    if (! $taille || $taille->optionEvenement->id_evenement !== $evenement->id_evenement) {
+                        throw ValidationException::withMessages(['commande' => "{$nom} : cette option n'est plus proposée. Vérifie ton récapitulatif."]);
+                    }
+
+                    $demandesParTaille[$taille->id_declinaison] = ($demandesParTaille[$taille->id_declinaison] ?? 0) + $choix->quantite;
+                    $restantes = $taille->restantes();
+                    if ($restantes !== null && $demandesParTaille[$taille->id_declinaison] > $restantes) {
+                        throw ValidationException::withMessages(['commande' => "{$taille->optionEvenement->libelle} taille {$taille->libelle} : il n'en reste plus assez. Choisis une autre taille."]);
+                    }
+
+                    $prix = (float) $taille->optionEvenement->prix;
+                    InscriptionDeclinaison::where('id_inscription', $inscription->id_inscription)
+                        ->where('id_declinaison', $taille->id_declinaison)
+                        ->update(['prix_unitaire' => $prix]);
+                    $options += $prix * $choix->quantite;
+                }
             }
 
             $don = round(max($don, 0), 2);
-            $total = round(collect($lignes)->sum(fn ($l) => (float) $l[1]->montant) + $don, 2);
+            $total = round(collect($lignes)->sum(fn ($l) => (float) $l[1]->montant) + $options + $don, 2);
 
             $commande = Commande::create([
                 'date_commande' => now(),
