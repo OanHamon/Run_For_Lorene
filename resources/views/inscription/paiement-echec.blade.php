@@ -43,7 +43,7 @@
                 @auth
                     <a href="{{ route('espace') }}" class="text-sm rfl-lien text-center">Aller à mon espace</a>
                 @endauth
-                <a href="{{ route('inscription.tunnel') }}" class="rfl-btn w-full sm:w-auto">Reprendre mon inscription</a>
+                <a href="{{ ($groupe ?? null) ? route('espace.groupes.show', $groupe) : route('inscription.tunnel') }}" class="rfl-btn w-full sm:w-auto">{{ ($groupe ?? null) ? 'Retour au groupe' : 'Reprendre mon inscription' }}</a>
             </div>
         @endif
     </div>

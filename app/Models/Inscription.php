@@ -48,6 +48,7 @@ class Inscription extends Model
         'id_participant',
         'id_tarif',
         'id_commande',
+        'id_groupe',
         'id_evenement',
     ];
 
@@ -67,6 +68,12 @@ class Inscription extends Model
     public function tarif(): BelongsTo
     {
         return $this->belongsTo(Tarif::class, 'id_tarif', 'id_tarif');
+    }
+
+    /** Groupe (lot D) qui a inscrit ce participant, s'il y en a un. */
+    public function groupe(): BelongsTo
+    {
+        return $this->belongsTo(Groupe::class, 'id_groupe', 'id_groupe');
     }
 
     public function commande(): BelongsTo
@@ -145,11 +152,18 @@ class Inscription extends Model
         });
     }
 
-    /** Titulaire du compte qui suit l'inscription : le payeur, sinon le responsable ou le participant lui-même. */
+    /**
+     * Titulaire du compte qui suit l'inscription : le payeur, sinon le responsable ou le
+     * participant lui-même. Inscription de groupe : le participant d'abord (son billet), même
+     * quand la structure a payé.
+     */
     public function titulaire(): ?User
     {
-        return collect([$this->commande?->user, $this->participant->responsable, $this->participant->user])
-            ->first(fn (?User $user) => $user?->email !== null);
+        $ordre = $this->id_groupe
+            ? [$this->participant->user, $this->participant->responsable, $this->commande?->user]
+            : [$this->commande?->user, $this->participant->responsable, $this->participant->user];
+
+        return collect($ordre)->first(fn (?User $user) => $user?->email !== null);
     }
 
     public function libelleStatut(): string

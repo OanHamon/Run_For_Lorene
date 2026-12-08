@@ -100,7 +100,10 @@
                     <h2 class="rfl-ruban text-2xl">Les épreuves</h2>
                     <p class="mt-4 text-lg text-vert-sombre">Choisis ton format : chacun avance à son rythme.</p>
                 </div>
-                <a href="{{ route('textes.show', 'reglement') }}" target="_blank" rel="noopener" class="rfl-btn-secondaire px-5 py-2.5">Lire le règlement (PDF)</a>
+                <div class="flex flex-wrap gap-3">
+                    @if ($ouvert)<a href="{{ route('groupes') }}" class="rfl-btn-secondaire px-5 py-2.5">Inscrire un groupe</a>@endif
+                    <a href="{{ route('textes.show', 'reglement') }}" target="_blank" rel="noopener" class="rfl-btn-secondaire px-5 py-2.5">Lire le règlement (PDF)</a>
+                </div>
             </div>
 
             <div class="rounded-[28px] bg-white px-2 py-2 ring-1 ring-bordure">

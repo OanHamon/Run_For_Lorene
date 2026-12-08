@@ -5,6 +5,7 @@ namespace App\Services\Inscriptions;
 use App\Models\Commande;
 use App\Models\Inscription;
 use App\Notifications\CommandeConfirmee;
+use App\Notifications\InscriptionValidee;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -37,6 +38,14 @@ class ConfirmerCommande
 
         if ($confirmee) {
             $confirmee->user->notify(new CommandeConfirmee($confirmee));
+
+            // Groupe réglé par sa structure (lot D) : chaque participant reçoit son billet.
+            $confirmee->inscriptions()->with('participant.user')
+                ->whereNotNull('id_groupe')
+                ->where('statut', Inscription::VALIDEE)
+                ->get()
+                ->filter(fn (Inscription $i) => $i->participant->user->email && $i->participant->id_user !== $confirmee->id_user)
+                ->each(fn (Inscription $i) => $i->participant->user->notify(new InscriptionValidee($i)));
         }
 
         return $commande->refresh();

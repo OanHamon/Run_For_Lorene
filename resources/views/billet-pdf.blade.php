@@ -54,6 +54,13 @@
     <div style="font-size: 13pt; margin-top: 1.5mm;">
         @if ($course->couleur)<span class="pastille" style="background: {{ $course->couleur }};"></span>&nbsp;@endif{{ $course->nom }}@if ($depart) · départ {{ $depart }}@endif
     </div>
+    {{-- Inscription de groupe (lot D) : nom et logo du groupe sur le justificatif --}}
+    @if ($groupe = $inscription->groupe)
+        <div style="font-size: 11pt; margin-top: 2mm;">
+            @if ($logo = $groupe->logoDataUri())<img src="{{ $logo }}" alt="" style="height: 9mm; vertical-align: middle;">&nbsp;@endif
+            Avec le groupe <strong>{{ $groupe->nom }}</strong>
+        </div>
+    @endif
 
     <table style="margin-top: 5mm;">
         <tr>

@@ -9,6 +9,12 @@
             <p class="text-sm text-gris-texte">{{ $inscription->evenement->nom }} · {{ $inscription->evenement->date_evenement->translatedFormat('l j F Y') }}</p>
             <h1 class="mt-1 font-display text-2xl text-vert">{{ $inscription->participant->user->prenom }} {{ $inscription->participant->user->nom }}</h1>
             <p class="mt-1 flex items-center justify-center gap-2 text-sm text-vert-sombre"><x-course-couleur :course="$course" />{{ $course->nom }} · départ {{ \Illuminate\Support\Carbon::parse($course->heure_depart)->format('G\hi') }}</p>
+            @if ($inscription->groupe)
+                <p class="mt-1 flex items-center justify-center gap-2 text-sm text-vert-sombre">
+                    @if ($logo = $inscription->groupe->logoDataUri())<img src="{{ $logo }}" alt="" class="h-6 w-auto">@endif
+                    Avec le groupe {{ $inscription->groupe->nom }}
+                </p>
+            @endif
 
             {{-- L'empreinte est le billet : ses semelles portent le jeton, lu au poste de retrait. --}}
             <div class="mx-auto mt-6 w-full max-w-sm rounded-3xl bg-white p-4 ring-1 ring-bordure">

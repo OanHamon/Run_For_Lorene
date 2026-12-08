@@ -9,6 +9,7 @@ use App\Http\Controllers\Admin\DonController;
 use App\Http\Controllers\Admin\EvenementController;
 use App\Http\Controllers\Admin\EvenementSuiviController;
 use App\Http\Controllers\Admin\ExportController;
+use App\Http\Controllers\Admin\GroupeController;
 use App\Http\Controllers\Admin\InscriptionController;
 use App\Http\Controllers\Admin\InscriptionGratuiteController;
 use App\Http\Controllers\Admin\JournalController;
@@ -108,6 +109,9 @@ Route::get('commandes/{commande}', [CommandeController::class, 'show'])->name('c
 Route::post('commandes/{commande}/confirmer', [CommandeController::class, 'confirmer'])->middleware('admin:3')->name('commandes.confirmer');
 Route::post('paiements/{paiement}/rembourser', [CommandeController::class, 'rembourser'])->middleware('admin:3')->name('paiements.rembourser');
 
+Route::get('groupes', [GroupeController::class, 'index'])->name('groupes.index');
+Route::get('groupes/{groupe}', [GroupeController::class, 'show'])->whereNumber('groupe')->name('groupes.show');
+Route::get('groupes/{groupe}/logo', [GroupeController::class, 'logo'])->whereNumber('groupe')->name('groupes.logo');
 Route::get('dons', [DonController::class, 'index'])->name('dons.index');
 Route::get('dons/export', [DonController::class, 'export'])->name('dons.export');
 

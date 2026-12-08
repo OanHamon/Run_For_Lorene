@@ -207,7 +207,7 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
             ]);
 
             $this->donSeul = $this->donSeul || $donSeul;
-            unset($this->commandeEnAttente, $this->panier);
+            unset($this->commandeEnAttente, $this->brouillons, $this->panier);
         }
 
         $this->don = (string) session('tunnel.don', '');
@@ -235,6 +235,18 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
             $this->reprendreEpreuveChoisie();
 
             return;
+        }
+
+        // Lien d'un groupe (lot D) : on ouvre l'inscription préparée par le responsable, à « Tes infos ».
+        if ($id = session()->pull('tunnel.reprendre')) {
+            $invitation = $this->brouillons->firstWhere('id_inscription', (int) $id);
+
+            if ($invitation) {
+                $this->chargerInscription($invitation);
+                $this->aller('participant');
+
+                return;
+            }
         }
 
         // Reprise : un brouillon aux documents incomplets reprend au premier volet manquant, sinon récapitulatif.
@@ -333,16 +345,38 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
             ->get();
     }
 
-    /** @return Collection<int, Inscription> brouillons du panier */
+    /** @return Collection<int, Inscription> tous les brouillons du payeur, y compris ceux qu'un groupe règlera */
     #[Computed]
-    public function panier(): Collection
+    public function brouillons(): Collection
     {
-        return Inscription::with('participant.user', 'tarif.course', 'declinaisons.declinaison.optionEvenement')
+        return Inscription::with('participant.user', 'tarif.course', 'declinaisons.declinaison.optionEvenement', 'groupe')
             ->where('id_evenement', $this->evenement->id_evenement)
             ->where('statut', Inscription::BROUILLON)
             ->whereIn('id_participant', $this->mesParticipants()->pluck('id_user'))
             ->orderBy('id_inscription')
             ->get();
+    }
+
+    /**
+     * @return Collection<int, Inscription> brouillons à payer ici : sans ceux d'un groupe dont la
+     *                                     structure paie (le responsable les règle depuis son espace)
+     */
+    #[Computed]
+    public function panier(): Collection
+    {
+        return $this->brouillons->reject(fn (Inscription $i) => (bool) $i->groupe?->centralise())->values();
+    }
+
+    /** Après les documents et le t-shirt : le don et le récapitulatif, ou la fin pour un groupe qui paie. */
+    private function etapeApresOptions(): string
+    {
+        $inscription = $this->inscriptionId ? $this->brouillons->firstWhere('id_inscription', $this->inscriptionId) : null;
+
+        return match (true) {
+            (bool) $inscription?->groupe?->centralise() => 'groupe',
+            session()->has('tunnel.don') => 'recap',
+            default => 'don',
+        };
     }
 
     /** Options de l'écran « Pour qui ? ». */
@@ -691,7 +725,7 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
 
     public function modifier(int $idInscription, string $etape): void
     {
-        $inscription = $this->panier->firstWhere('id_inscription', $idInscription);
+        $inscription = $this->brouillons->firstWhere('id_inscription', $idInscription);
 
         if (! $inscription || ! in_array($etape, ['participant', 'epreuve', 'documents', 'tshirt'], true)) {
             return;
@@ -718,10 +752,17 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
     {
         $inscription = $this->panier->firstWhere('id_inscription', $idInscription);
 
+        // Inscrit par un groupe : c'est son responsable qui peut le retirer.
+        if ($inscription?->id_groupe) {
+            $this->addError('commande', "{$inscription->participant->user->prenom} fait partie du groupe {$inscription->groupe->nom} : demande à la personne qui t'a inscrit(e) de te retirer.");
+
+            return;
+        }
+
         // Brouillon jamais soumis : ses documents partent avec lui (clé étrangère en cascade).
         $inscription?->delete();
 
-        unset($this->panier, $this->alertesPanier, $this->totalPanier, $this->choixParticipants);
+        unset($this->brouillons, $this->panier, $this->alertesPanier, $this->totalPanier, $this->choixParticipants);
 
         if ($this->panier->isEmpty()) {
             $this->allerEpreuve();
@@ -927,7 +968,7 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
         $this->telephone = Telephone::lisible($participant->user->telephone);
         $this->participantId = $participant->id_user;
         $this->choix = $participant->id_user === $payeur->id_user ? 'moi' : (string) $participant->id_user;
-        unset($this->participant, $this->courses, $this->estMoi, $this->choixParticipants, $this->panier, $this->alertesPanier);
+        unset($this->participant, $this->courses, $this->estMoi, $this->choixParticipants, $this->brouillons, $this->panier, $this->alertesPanier);
 
         $this->creerBrouillon();
     }
@@ -1113,7 +1154,7 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
         $this->inscriptionId = $inscription->id_inscription;
         $this->chargerConsentements($inscription);
         $this->chargerTshirt($inscription);
-        unset($this->panier, $this->totalPanier, $this->alertesPanier, $this->volets, $this->participantMineur);
+        unset($this->brouillons, $this->panier, $this->totalPanier, $this->alertesPanier, $this->volets, $this->participantMineur);
 
         // Les documents se relisent à chaque passage (préremplis s'ils ont déjà été remplis).
         $this->allerVolet('decharge');
@@ -1141,7 +1182,7 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
 
     private function inscriptionEnCours(): Inscription
     {
-        $inscription = $this->inscriptionId ? $this->panier->firstWhere('id_inscription', $this->inscriptionId) : null;
+        $inscription = $this->inscriptionId ? $this->brouillons->firstWhere('id_inscription', $this->inscriptionId) : null;
         abort_unless($inscription, 403);
 
         return $inscription;
@@ -1167,7 +1208,7 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
     /** Volet qui suit $fait dans l'étape Documents, puis le don (ou le récapitulatif s'il est déjà choisi). */
     private function voletSuivant(string $fait): void
     {
-        unset($this->panier, $this->alertesPanier);
+        unset($this->brouillons, $this->panier, $this->alertesPanier);
 
         $suivant = $this->volets[array_search($fait, $this->volets, true) + 1] ?? null;
 
@@ -1177,7 +1218,7 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
             // Volet sauté (reprise, changement d'âge) : on y retourne avant de quitter l'étape.
             $this->allerVolet($manquant, 'arriere');
         } else {
-            $this->aller($this->tshirt ? 'tshirt' : (session()->has('tunnel.don') ? 'recap' : 'don'));
+            $this->aller($this->tshirt ? 'tshirt' : $this->etapeApresOptions());
         }
     }
 
@@ -1237,8 +1278,8 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
             $this->tshirtTaille = null;
         }
 
-        unset($this->panier, $this->totalPanier, $this->alertesPanier);
-        $this->aller(session()->has('tunnel.don') ? 'recap' : 'don');
+        unset($this->brouillons, $this->panier, $this->totalPanier, $this->alertesPanier);
+        $this->aller($this->etapeApresOptions());
     }
 
     public function dechargeSuivant(): void
@@ -1386,7 +1427,7 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
     public function payer()
     {
         abort_unless($this->payeur(), 403);
-        unset($this->panier, $this->alertesPanier);
+        unset($this->brouillons, $this->panier, $this->alertesPanier);
 
         if ($this->alertesPanier) {
             $this->addError('commande', 'Corrige les points signalés avant de payer.');
@@ -1404,7 +1445,7 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
                 $this->anonyme,
             );
         } catch (ValidationException $e) {
-            unset($this->panier, $this->alertesPanier);
+            unset($this->brouillons, $this->panier, $this->alertesPanier);
             $this->addError('commande', $e->validator->errors()->first());
 
             return null;
@@ -1893,6 +1934,20 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
         <div class="mt-8 flex items-center justify-between">
             <button type="button" wire:click="retour" class="rfl-lien">Retour</button>
             <button type="button" wire:click="tshirtSuivant" wire:loading.attr="disabled" @disabled($tshirtPris && ! $tshirtTaille) class="rfl-btn">Continuer</button>
+        </div>
+    @endif
+
+    {{-- Groupe dont la structure paie (lot D) : le dossier est complet, rien à payer ici --}}
+    @if ($etape === 'groupe')
+        @php $groupeFini = $this->brouillons->firstWhere('id_inscription', $inscriptionId)?->groupe; @endphp
+        <img src="/images/etoile-filante.png" alt="" class="mb-5 -ml-2 w-36" aria-hidden="true">
+        <h1 class="font-display text-2xl text-vert">C'est tout bon !</h1>
+        <p class="mt-3 text-sm text-gris-texte">
+            Ton dossier est complet. {{ $groupeFini?->nom ?? 'Ton groupe' }} règle ton inscription : tu recevras ton billet par email dès que c'est fait.
+        </p>
+        <div class="mt-8 flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <button type="button" wire:click="modifier({{ (int) $inscriptionId }}, 'documents')" class="rfl-lien">Revoir mes documents</button>
+            <a href="{{ route('home') }}" class="rfl-btn">Retour à l'événement</a>
         </div>
     @endif
 

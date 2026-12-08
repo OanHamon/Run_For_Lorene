@@ -116,6 +116,12 @@ class User extends Authenticatable implements MustVerifyEmail
     }
 
     /** Participants gérés (enfants…) : sans email ni mot de passe, rattachés à ce compte. */
+    /** Groupes dont ce compte est responsable (lot D). */
+    public function groupes(): HasMany
+    {
+        return $this->hasMany(Groupe::class, 'id_responsable', 'id_user');
+    }
+
     public function participantsGeres(): HasMany
     {
         return $this->hasMany(Participant::class, 'id_responsable', 'id_user');
@@ -159,6 +165,7 @@ class User extends Authenticatable implements MustVerifyEmail
         return $this->participant()->exists()
             || $this->participantsGeres()->exists()
             || $this->commandes()->exists()
+            || $this->groupes()->exists()
             || $this->candidaturesBenevole()->exists();
     }
 

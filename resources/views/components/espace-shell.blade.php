@@ -17,6 +17,7 @@
         <a href="{{ route('espace') }}"><img src="/images/logo-run-for-lorene.svg" alt="Run For Lorène" class="h-10 w-auto"></a>
         <div class="flex flex-wrap items-center justify-end gap-x-4 gap-y-1">
             @if ($benevole)<a href="{{ route('espace.benevole') }}" class="text-sm rfl-lien">Bénévolat</a>@endif
+            <a href="{{ route('espace.groupes') }}" class="text-sm rfl-lien">Groupes</a>
             <a href="{{ route('espace.compte') }}" class="text-sm rfl-lien">Mon compte</a>
             <form method="POST" action="{{ route('logout') }}">
                 @csrf
@@ -42,7 +43,7 @@
 
             <p class="mt-8 mb-2 px-3 font-display text-vert">Mon espace</p>
             <nav class="space-y-1 text-sm" aria-label="Espace participant">
-                @foreach (array_filter([['espace', ['espace', 'espace.inscription'], 'Tableau de bord'], $benevole ? ['espace.benevole', ['espace.benevole'], 'Bénévolat'] : null, ['espace.compte', ['espace.compte'], 'Mon compte']]) as [$route, $motifs, $libelle])
+                @foreach (array_filter([['espace', ['espace', 'espace.inscription'], 'Tableau de bord'], $benevole ? ['espace.benevole', ['espace.benevole'], 'Bénévolat'] : null, ['espace.groupes', ['espace.groupes', 'espace.groupes.*'], 'Mes groupes'], ['espace.compte', ['espace.compte'], 'Mon compte']]) as [$route, $motifs, $libelle])
                     <a href="{{ route($route) }}" @if (request()->routeIs(...$motifs)) aria-current="page" @endif class="block rounded-full px-4 py-2 {{ request()->routeIs(...$motifs) ? 'bg-vert-clair font-bold text-vert-sombre' : 'text-vert-sombre hover:bg-fond' }}">{{ $libelle }}</a>
                 @endforeach
             </nav>

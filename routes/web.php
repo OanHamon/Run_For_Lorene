@@ -7,10 +7,12 @@ use App\Http\Controllers\BilletController;
 use App\Http\Controllers\CandidatureFichierController;
 use App\Http\Controllers\Dev\QrController as DevQrController;
 use App\Http\Controllers\EspaceController;
+use App\Http\Controllers\GroupeController;
 use App\Http\Controllers\PageController;
 use App\Http\Controllers\PaiementController;
 use App\Http\Controllers\ParcoursController;
 use App\Http\Controllers\PosteRetraitController;
+use App\Http\Controllers\RejoindreGroupeController;
 use App\Http\Controllers\StripeWebhookController;
 use App\Http\Controllers\TexteLegalController;
 use App\Http\Controllers\VisuelOptionController;
@@ -28,6 +30,11 @@ Route::get('activation/{user}', [ActivationController::class, 'show'])->middlewa
 Route::post('activation/{user}', [ActivationController::class, 'store'])->middleware('throttle:10,1');
 
 Volt::route('inscription', 'inscription.tunnel')->name('inscription.tunnel');
+
+// Groupes (lot D) : entrée publique (connexion puis espace du responsable), et lien de l'email
+// qui invite un participant du groupe à compléter son inscription.
+Route::redirect('groupes', '/espace/groupes')->name('groupes');
+Route::get('groupe/inscription/{inscription}', RejoindreGroupeController::class)->whereNumber('inscription')->middleware(['signed', 'throttle:30,1'])->name('groupe.rejoindre');
 
 // Bénévoles (brief complémentaire) : page publique, puis candidature avec le compte.
 Route::get('benevoles', BenevolesController::class)->name('benevoles');
@@ -68,6 +75,17 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
     Volt::route('benevoles/candidature', 'benevoles.candidature')->name('benevoles.candidature');
     Volt::route('espace/benevole', 'espace.benevole')->name('espace.benevole');
+
+    // Groupes (lot D) : le responsable crée son groupe, ajoute ses participants, suit et règle.
+    Route::get('espace/groupes', [GroupeController::class, 'index'])->name('espace.groupes');
+    Route::post('espace/groupes', [GroupeController::class, 'store'])->middleware('throttle:10,1')->name('espace.groupes.store');
+    Route::get('espace/groupes/{groupe}', [GroupeController::class, 'show'])->whereNumber('groupe')->name('espace.groupes.show');
+    Route::put('espace/groupes/{groupe}', [GroupeController::class, 'update'])->whereNumber('groupe')->name('espace.groupes.update');
+    Route::get('espace/groupes/{groupe}/logo', [GroupeController::class, 'logo'])->whereNumber('groupe')->name('espace.groupes.logo');
+    Route::post('espace/groupes/{groupe}/participants', [GroupeController::class, 'ajouter'])->whereNumber('groupe')->middleware('throttle:30,1')->name('espace.groupes.ajouter');
+    Route::post('espace/groupes/{groupe}/participants/{inscription}/relance', [GroupeController::class, 'relancer'])->whereNumber(['groupe', 'inscription'])->name('espace.groupes.relancer');
+    Route::delete('espace/groupes/{groupe}/participants/{inscription}', [GroupeController::class, 'retirer'])->whereNumber(['groupe', 'inscription'])->name('espace.groupes.retirer');
+    Route::post('espace/groupes/{groupe}/paiement', [GroupeController::class, 'payer'])->whereNumber('groupe')->middleware('throttle:10,1')->name('espace.groupes.payer');
     Route::get('espace/benevole/{fichier}', [CandidatureFichierController::class, 'moi'])
         ->whereIn('fichier', ['photo', 'autorisation'])
         ->name('espace.benevole.fichier');

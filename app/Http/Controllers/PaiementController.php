@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Commande;
+use App\Models\Groupe;
 use App\Models\Paiement;
 use App\Services\Paiement\AbandonnerCommande;
 use App\Services\Paiement\DemarrerPaiement;
@@ -66,7 +67,7 @@ class PaiementController extends Controller
             return redirect()->route('inscription.confirmation', $commande);
         }
 
-        return view('inscription.paiement-echec', ['commande' => $commande]);
+        return view('inscription.paiement-echec', ['commande' => $commande, 'groupe' => self::groupeRegle($commande)]);
     }
 
     public function modifier(Request $request, Commande $commande, AbandonnerCommande $abandonner): RedirectResponse
@@ -74,10 +75,15 @@ class PaiementController extends Controller
         $this->autoriser($request, $commande);
         $don = $commande->don; // lu avant l'abandon, qui supprime le don de la commande
         $donSeul = $commande->inscriptions()->doesntExist();
+        $groupe = self::groupeRegle($commande);
 
         if (! $abandonner($commande)) {
             return redirect()->route(PayeurTunnel::user()?->mot_de_passe ? 'espace' : 'home')
                 ->with('erreur', 'Cette commande ne peut plus être modifiée : un paiement est peut-être en cours de validation.');
+        }
+
+        if ($groupe) {
+            return redirect()->route('espace.groupes.show', $groupe);
         }
 
         if ($don) {
@@ -109,6 +115,14 @@ class PaiementController extends Controller
             'echec' => redirect()->route('inscription.echec', $commande)->with('erreur', 'Ta banque a refusé le paiement.'),
             default => redirect()->route('inscription.echec', $commande),
         };
+    }
+
+    /** Règlement d'un groupe par sa structure (lot D) : le groupe, pour y revenir après un échec. */
+    public static function groupeRegle(Commande $commande): ?Groupe
+    {
+        $groupe = $commande->inscriptions()->with('groupe')->first()?->groupe;
+
+        return $groupe && $groupe->centralise() && $groupe->id_responsable === $commande->id_user ? $groupe : null;
     }
 
     /** Le compte connecté, ou la personne qui s'inscrit sans compte (même visite). */
