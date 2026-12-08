@@ -32,8 +32,38 @@ class Evenement extends Model
         'retrait_debut',
         'retrait_fin',
         'retrait_lieu',
+        'lieu',
+        'accroche',
+        'presentation',
+        'texte_cause',
+        'chiffre_cle',
         'statut',
     ];
+
+    /** Textes de la page vitrine quand l'admin n'a rien saisi (lot E). */
+    public const VITRINE_DEFAUTS = [
+        'lieu' => 'Nantes',
+        'accroche' => 'Ensemble pour la santé mentale des jeunes',
+        'presentation' => 'Courses et marche ouvertes à toutes et tous, sans chrono. Un événement organisé par Effervescence Jeunes.',
+        'texte_cause' => 'Effervescence Jeunes est une association engagée pour la santé mentale des jeunes. Elle sensibilise, prévient et agit concrètement en créant du lien, de l\'écoute et de l\'engagement.',
+        'chiffre_cle' => '23 000 € collectés',
+    ];
+
+    /** Texte de la vitrine : celui de l'admin, sinon le texte par défaut. */
+    public function vitrine(string $champ): string
+    {
+        return filled($this->{$champ}) ? (string) $this->{$champ} : self::VITRINE_DEFAUTS[$champ];
+    }
+
+    public function photosVitrine(): HasMany
+    {
+        return $this->hasMany(PhotoVitrine::class, 'id_evenement', 'id_evenement')->orderBy('ordre')->orderBy('id_photo');
+    }
+
+    public function partenaires(): HasMany
+    {
+        return $this->hasMany(Partenaire::class, 'id_evenement', 'id_evenement')->orderBy('ordre')->orderBy('nom');
+    }
 
     protected function casts(): array
     {

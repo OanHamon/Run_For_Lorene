@@ -38,6 +38,7 @@ class EvenementController extends Controller
         'courses' => 'Courses et tarifs',
         'options' => 'Options et tailles',
         'textes' => 'Textes légaux',
+        'vitrine' => 'Page vitrine',
     ];
 
     public function __construct(private Journal $journal) {}
@@ -73,6 +74,8 @@ class EvenementController extends Controller
         $evenement->load([
             'courses' => fn ($q) => $q->orderBy('heure_depart')->with(['tarifs' => fn ($t) => $t->orderBy('valide_du')]),
             'optionEvenements.declinaisons',
+            'photosVitrine',
+            'partenaires',
             'texteLegals' => fn ($q) => $q->orderBy('type_texte')->orderByDesc('version'),
         ]);
 

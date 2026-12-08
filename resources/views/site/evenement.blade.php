@@ -44,12 +44,12 @@
                         <span class="block tracking-[0.3em] text-white/90">{{ $evenement?->date_evenement->format('Y') ?? '2027' }}</span>
                     </p>
                     <p class="mb-1.5 ml-2 border-l-2 border-vert-doux pl-4 leading-snug text-white/90">
-                        {{ ucfirst($evenement?->date_evenement->translatedFormat('l') ?? 'samedi') }} à Nantes<br>3<sup>e</sup> édition
+                        {{ ucfirst($evenement?->date_evenement->translatedFormat('l') ?? 'samedi') }} à {{ $evenement?->vitrine('lieu') ?? 'Nantes' }}<br>3<sup>e</sup> édition
                     </p>
                 </div>
 
-                <h1 class="mt-8 font-display text-4xl leading-[1.15] sm:text-5xl">Ensemble pour la santé mentale des jeunes</h1>
-                <p class="mt-6 max-w-md text-lg leading-relaxed text-white/90">Courses et marche ouvertes à toutes et tous, sans chrono. Un événement organisé par Effervescence Jeunes.</p>
+                <h1 class="mt-8 font-display text-4xl leading-[1.15] sm:text-5xl">{{ $evenement?->vitrine('accroche') ?? \App\Models\Evenement::VITRINE_DEFAUTS['accroche'] }}</h1>
+                <p class="mt-6 max-w-md text-lg leading-relaxed text-white/90">{{ $evenement?->vitrine('presentation') ?? \App\Models\Evenement::VITRINE_DEFAUTS['presentation'] }}</p>
 
                 <div class="mt-9 flex flex-wrap items-center gap-3">
                     <a href="{{ route('inscription.tunnel') }}" class="rfl-btn-moutarde text-lg">Je m'inscris</a>
@@ -80,7 +80,7 @@
             </div>
             <div class="flex items-center gap-4">
                 <img src="/images/pictos/evenement.png" alt="" class="h-14 w-14 shrink-0">
-                <div><dt class="text-gris-texte">Où</dt><dd class="font-display text-lg text-vert">Nantes</dd></div>
+                <div><dt class="text-gris-texte">Où</dt><dd class="font-display text-lg text-vert">{{ $evenement?->vitrine('lieu') ?? 'Nantes' }}</dd></div>
             </div>
             <div class="flex items-center gap-4">
                 <img src="/images/pictos/collectif.png" alt="" class="h-14 w-14 shrink-0">
@@ -88,7 +88,7 @@
             </div>
             <div class="flex items-center gap-4">
                 <img src="/images/pictos/don.png" alt="" class="h-14 w-14 shrink-0">
-                <div><dt class="text-gris-texte">L'an dernier</dt><dd class="font-display text-lg text-vert">23 000 € collectés</dd></div>
+                <div><dt class="text-gris-texte">L'an dernier</dt><dd class="font-display text-lg text-vert">{{ $evenement?->vitrine('chiffre_cle') ?? \App\Models\Evenement::VITRINE_DEFAUTS['chiffre_cle'] }}</dd></div>
             </div>
         </dl>
     </section>
@@ -181,13 +181,17 @@
         <div class="mx-auto grid max-w-6xl gap-14 px-5 sm:px-8 md:grid-cols-2 md:items-center">
             <div class="mx-auto w-full max-w-[260px] sm:max-w-[380px]">
                 <x-charte.cercle disque="bg-vert-clair" arc="border-moutarde">
-                    <span class="px-10 text-center text-vert">Photo de l'édition précédente</span>
+                    @if ($photo = $photos->first())
+                        <img src="{{ route('vitrine.photo', $photo) }}" alt="{{ $photo->legende }}" class="h-full w-full object-cover">
+                    @else
+                        <span class="px-10 text-center text-vert">Photo de l'édition précédente</span>
+                    @endif
                 </x-charte.cercle>
             </div>
 
             <div>
                 <h2 class="rfl-ruban text-2xl">Pourquoi on court</h2>
-                <p class="mt-6 text-lg leading-relaxed text-vert-sombre">Effervescence Jeunes est une association engagée pour la santé mentale des jeunes. Elle sensibilise, prévient et agit concrètement en créant du lien, de l'écoute et de l'engagement.</p>
+                <p class="mt-6 text-lg leading-relaxed whitespace-pre-line text-vert-sombre">{{ $evenement?->vitrine('texte_cause') ?? \App\Models\Evenement::VITRINE_DEFAUTS['texte_cause'] }}</p>
 
                 <ul class="mt-8 grid gap-5 sm:grid-cols-3">
                     <li class="flex items-center gap-3 sm:flex-col sm:items-start">
@@ -213,6 +217,47 @@
             </div>
         </div>
     </section>
+
+    {{-- Galerie (lot E) : les photos suivantes de l'admin --}}
+    @if ($photos->count() > 1)
+        <section id="en-images" class="bg-fond py-16 sm:py-20">
+            <div class="mx-auto max-w-6xl px-5 sm:px-8">
+                <h2 class="rfl-ruban text-2xl">En images</h2>
+                <div class="mt-8 grid grid-cols-2 gap-4 md:grid-cols-3">
+                    @foreach ($photos->skip(1) as $photo)
+                        <figure class="overflow-hidden rounded-3xl bg-white ring-1 ring-bordure">
+                            <img src="{{ route('vitrine.photo', $photo) }}" alt="{{ $photo->legende }}" loading="lazy" class="aspect-[4/3] w-full object-cover">
+                            <figcaption class="px-4 py-3 text-sm text-gris-texte">{{ $photo->legende }}</figcaption>
+                        </figure>
+                    @endforeach
+                </div>
+            </div>
+        </section>
+    @endif
+
+    {{-- Partenaires (lot E) --}}
+    @if ($partenaires->isNotEmpty())
+        <section id="partenaires" class="bg-white pt-14 pb-24 sm:pt-16 sm:pb-28" aria-labelledby="titre-partenaires">
+            <div class="mx-auto max-w-6xl px-5 sm:px-8">
+                <h2 id="titre-partenaires" class="rfl-ruban text-2xl">Ils nous soutiennent</h2>
+                <ul class="mt-8 grid grid-cols-2 gap-4 sm:flex sm:flex-wrap sm:items-center sm:gap-6">
+                    @foreach ($partenaires as $partenaire)
+                        <li>
+                            @if ($partenaire->lien)
+                                <a href="{{ $partenaire->lien }}" target="_blank" rel="noopener" class="block rounded-2xl p-3 ring-1 ring-bordure hover:ring-vert/50">
+                                    <img src="{{ route('partenaires.logo', $partenaire) }}" alt="{{ $partenaire->nom }}" loading="lazy" class="h-16 w-full object-contain sm:w-36">
+                                </a>
+                            @else
+                                <span class="block rounded-2xl p-3 ring-1 ring-bordure">
+                                    <img src="{{ route('partenaires.logo', $partenaire) }}" alt="{{ $partenaire->nom }}" loading="lazy" class="h-16 w-full object-contain sm:w-36">
+                                </span>
+                            @endif
+                        </li>
+                    @endforeach
+                </ul>
+            </div>
+        </section>
+    @endif
 
     @include('partials.pied-site')
 

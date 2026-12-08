@@ -48,3 +48,14 @@ fois tous les lots livrés. Pour chaque point : ce qui est codé, et ce qu'il fa
 | D8 | Retirer un participant | Possible pour le responsable tant que l'inscription n'est pas réglée | OK ? |
 | D9 | Lien de l'email | Valable 30 jours ; « Renvoyer l'email » 3 fois par jour au plus | OK ? |
 | D10 | Justificatif | Nom et logo du groupe sur le billet (écran et PDF) | Faut-il aussi une attestation de groupe (liste des inscrits) pour la structure ? |
+
+## Lot E : page vitrine
+
+| # | Sujet | Codé par défaut | À confirmer |
+| --- | --- | --- | --- |
+| E1 | Textes modifiables | Titre, présentation, texte « Pourquoi on court », lieu, chiffre clé « L'an dernier » ; vides = textes actuels | Faut-il d'autres textes modifiables (FAQ, infos pratiques, horaires du village) ? |
+| E2 | Photos | La première dans le cercle « Pourquoi on court », les suivantes dans la galerie « En images » ; légende obligatoire | Photos à fournir (personnes réelles, lumineuses, droit à l'image des personnes photographiées) |
+| E3 | Partenaires | Nom, logo, lien facultatif, ordre ; bandeau « Ils nous soutiennent » | Liste des partenaires, logos et liens ; faut-il des niveaux (partenaire principal, soutien) ? |
+| E4 | Duplication d'une édition à l'autre | Textes et partenaires repris, photos non | OK ? |
+| E5 | Validation de la page | Réunion avec d'autres membres de l'association prévue | Date, et qui valide les textes définitifs |
+| E6 | Règlement | Le PDF publié dans « Textes légaux » | Version définitive du règlement à publier |

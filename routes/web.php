@@ -16,6 +16,7 @@ use App\Http\Controllers\RejoindreGroupeController;
 use App\Http\Controllers\StripeWebhookController;
 use App\Http\Controllers\TexteLegalController;
 use App\Http\Controllers\VisuelOptionController;
+use App\Http\Controllers\VitrineImageController;
 use Illuminate\Support\Facades\Route;
 use Livewire\Volt\Volt;
 
@@ -23,6 +24,8 @@ Route::get('/', AccueilController::class)->name('home');
 Route::get('textes/{type}', TexteLegalController::class)->name('textes.show');
 Route::get('infos/{page}', PageController::class)->name('pages.show');
 Route::get('parcours/{course}', ParcoursController::class)->whereNumber('course')->middleware('throttle:60,1')->name('parcours.show');
+Route::get('vitrine/photos/{photo}', [VitrineImageController::class, 'photo'])->whereNumber('photo')->middleware('throttle:240,1')->name('vitrine.photo');
+Route::get('vitrine/partenaires/{partenaire}', [VitrineImageController::class, 'logo'])->whereNumber('partenaire')->middleware('throttle:240,1')->name('partenaires.logo');
 Route::get('options/{option}/visuel', VisuelOptionController::class)->whereNumber('option')->middleware('throttle:120,1')->name('options.visuel');
 
 // Compte créé par l'association : la personne choisit son mot de passe depuis le lien reçu par email.

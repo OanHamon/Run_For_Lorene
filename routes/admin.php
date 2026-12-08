@@ -26,6 +26,7 @@ use App\Http\Controllers\Admin\TarifController;
 use App\Http\Controllers\Admin\TechniqueController;
 use App\Http\Controllers\Admin\TexteLegalController;
 use App\Http\Controllers\Admin\UtilisateurController;
+use App\Http\Controllers\Admin\VitrineController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -151,6 +152,15 @@ Route::middleware('admin:3')->group(function () {
     Route::delete('declinaisons/{declinaison}', [OptionController::class, 'supprimerDeclinaison'])->name('declinaisons.destroy');
 
     Route::post('evenements/{evenement}/textes', [TexteLegalController::class, 'store'])->name('textes.store');
+
+    // Page vitrine (lot E) : textes, photos, partenaires.
+    Route::put('evenements/{evenement}/vitrine', [VitrineController::class, 'textes'])->name('vitrine.textes');
+    Route::post('evenements/{evenement}/vitrine/photos', [VitrineController::class, 'ajouterPhoto'])->name('vitrine.photos.store');
+    Route::put('vitrine/photos/{photo}', [VitrineController::class, 'modifierPhoto'])->name('vitrine.photos.update');
+    Route::delete('vitrine/photos/{photo}', [VitrineController::class, 'supprimerPhoto'])->name('vitrine.photos.destroy');
+    Route::post('evenements/{evenement}/vitrine/partenaires', [VitrineController::class, 'ajouterPartenaire'])->name('vitrine.partenaires.store');
+    Route::put('vitrine/partenaires/{partenaire}', [VitrineController::class, 'modifierPartenaire'])->name('vitrine.partenaires.update');
+    Route::delete('vitrine/partenaires/{partenaire}', [VitrineController::class, 'supprimerPartenaire'])->name('vitrine.partenaires.destroy');
     Route::put('benevoles/ouverture', [BenevoleController::class, 'ouverture'])->name('benevoles.ouverture');
 
     Route::get('admins', [AdminsController::class, 'index'])->name('admins.index');

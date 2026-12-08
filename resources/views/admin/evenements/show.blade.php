@@ -160,6 +160,9 @@
             <a href="{{ route('admin.options.create', $evenement) }}" class="mt-6 rfl-btn px-5 py-2.5 text-sm">Ajouter une option</a>
         @endif
 
+    @elseif ($onglet === 'vitrine')
+        @include('admin.evenements._vitrine')
+
     @else
         <div class="grid gap-6 xl:grid-cols-3">
             <div class="rfl-carte overflow-hidden xl:col-span-2">

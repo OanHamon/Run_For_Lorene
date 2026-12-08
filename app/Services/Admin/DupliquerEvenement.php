@@ -4,6 +4,7 @@ namespace App\Services\Admin;
 
 use App\Models\Course;
 use App\Models\Evenement;
+use App\Models\Partenaire;
 use App\Models\TexteLegal;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -27,7 +28,7 @@ class DupliquerEvenement
 
     public function __invoke(Evenement $source): Evenement
     {
-        $source->load('courses.tarifs', 'optionEvenements.declinaisons', 'texteLegals');
+        $source->load('courses.tarifs', 'optionEvenements.declinaisons', 'texteLegals', 'partenaires');
 
         return DB::transaction(function () use ($source) {
             $copie = Evenement::create([
@@ -38,6 +39,8 @@ class DupliquerEvenement
                 'retrait_debut' => $source->retrait_debut?->copy()->addYear(),
                 'retrait_fin' => $source->retrait_fin?->copy()->addYear(),
                 'retrait_lieu' => $source->retrait_lieu,
+                // Page vitrine (lot E) : textes et partenaires repris ; les photos, propres à chaque édition, non.
+                ...$source->only(['lieu', 'accroche', 'presentation', 'texte_cause', 'chiffre_cle']),
                 'statut' => Evenement::BROUILLON,
             ]);
 
@@ -72,6 +75,16 @@ class DupliquerEvenement
                 foreach ($option->declinaisons as $declinaison) {
                     $nouvelle->declinaisons()->create($declinaison->only(['libelle', 'stock']));
                 }
+            }
+
+            foreach ($source->partenaires as $partenaire) {
+                if (! $partenaire->logoPresent()) {
+                    continue;
+                }
+
+                $chemin = Partenaire::chemin($copie, pathinfo($partenaire->logo, PATHINFO_EXTENSION) ?: 'png');
+                Storage::disk('local')->copy($partenaire->logo, $chemin);
+                $copie->partenaires()->create([...$partenaire->only(['nom', 'lien', 'ordre']), 'logo' => $chemin]);
             }
 
             $derniers = $source->texteLegals->sortByDesc('version')->unique('type_texte');
