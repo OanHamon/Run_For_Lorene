@@ -83,12 +83,12 @@ Course 5 km (dès 12 ans), Course 10 km (dès 16 ans), Marche 5 km (tout public)
 
 ### B1. Parcours complet sans compte (navigation privée)
 - [ ] **Étapes** : accueil › « Je m'inscris ».
-- **Attendu** : « Étape 1 sur 7 · Épreuve » (6 si OPTIONS_ACTIVES=false), toutes les épreuves
+- **Attendu** : « Étape 1 sur 6 · Épreuve » (5 si OPTIONS_ACTIVES=false), toutes les épreuves
   avec leur public (« Dès 16 ans »…) et un prix (« dès X € » si le tarif dépend de l'âge).
 - [ ] Choisir « Marche 5 km » › Continuer › « Tes infos » : « Pas besoin de compte… Déjà un compte ? Connecte-toi ».
 - [ ] « Moi-même » › cliquer Continuer sans rien remplir › erreurs sur prénom, nom, date de naissance, email, téléphone, adresse, code postal, ville.
 - [ ] Remplir avec **un email neuf que tu peux lire** (Mailpit) › Continuer › Documents.
-- [ ] Décharge, conditions (A4), T-shirt (lot C), Don : « Passer » › Récapitulatif : total correct › « Payer » › simulation › « Simuler un paiement réussi ».
+- [ ] Décharge, conditions (A4), T-shirt (lot C) › Récapitulatif (plus d'étape Don) : total correct › « Payer » › fenêtre « Tu veux faire un don ? » › « Non, passer au paiement » › simulation › « Simuler un paiement réussi ».
 - **Attendu** : confirmation « C'est dans la boîte ! », dossard, encadré « Crée ton mot de
   passe » avec le bouton « Créer mon mot de passe », retrait (A3). Email reçu : récapitulatif,
   billet PDF joint, bouton « Créer mon mot de passe ».
@@ -128,19 +128,27 @@ Course 5 km (dès 12 ans), Course 10 km (dès 16 ans), Marche 5 km (tout public)
 
 ## Lot C : t-shirt
 
-Préparation : admin › événement › onglet « Options et tailles » › « T-shirt » : Prix 5,
-cocher « Incluse par défaut », déposer une image (JPG/PNG) › Enregistrer. Vérifier les tailles
-et stocks. Optionnel : mettre le tarif adulte de « Marche 5 km » à 5 € (onglet Courses › tarifs)
-pour retrouver « 10 € t-shirt inclus ».
+Préparation : admin › événement › onglet « Options et tailles » › « T-shirt » : Prix 5 › Enregistrer
+(sans image d'abord, pour voir le placeholder). Vérifier les tailles et stocks.
 
 ### C1. Affichage du prix
-- [ ] Accueil et étape Épreuve : le prix affiché = tarif + 5 €, avec « t-shirt inclus ».
+- [ ] Accueil et étape Épreuve : le prix affiché = tarif seul, sans « t-shirt inclus ».
 
-### C2. Étape T-shirt
-- [ ] Après les documents : « Étape 4 sur 7 · T-shirt », titre « Ton t-shirt », visuel, tailles, case « Je prends le t-shirt » cochée, rappel du retrait (A3).
-- [ ] Continuer sans taille › « Choisis une taille, ou indique que tu ne prends pas de t-shirt ».
+### C2. Étape T-shirt (refonte du 8/12/2026)
+- [ ] Après les documents : « Étape 4 sur 6 · T-shirt », titre « Ton t-shirt », « T-shirt de l'événement : 5 € en plus de l'inscription. »
+- [ ] Sans image dans l'admin : placeholder (t-shirt dessiné, « Visuel du t-shirt bientôt disponible »). Avec une image : l'image.
+- [ ] Tailles, case « Je ne veux pas de t-shirt » décochée, rappel du retrait (A3), bouton « Continuer (+ 5 €) ».
+- [ ] Continuer sans taille : bouton grisé. Cocher « Je ne veux pas de t-shirt » › tailles et aperçu grisés, plus de rappel du retrait, « Continuer ».
 - [ ] Choisir M › Continuer › récapitulatif : ligne « T-shirt taille M · 5 € », total = tarif + 5 €.
-- [ ] « T-shirt » (lien du récapitulatif) › décocher › récapitulatif : « Sans t-shirt », total = tarif.
+- [ ] « T-shirt » (lien du récapitulatif) › cocher « Je ne veux pas de t-shirt » › récapitulatif : « Sans t-shirt », total = tarif.
+
+### C2 bis. Don au moment de payer
+- [ ] Récapitulatif : pas de ligne « Don ». « Payer » › fenêtre « Tu veux faire un don pour la cause ? ».
+- [ ] « Revenir au récapitulatif » (ou Échap, ou clic à côté) › la fenêtre se ferme.
+- [ ] « Oui, je fais un don » › 5/10/20/50 €, autre montant, reçu fiscal, anonymat › bouton « Payer X € (don de Y € compris) » › simulation : le total comprend le don.
+- [ ] « Finalement, non » › retour à la question › « Non, passer au paiement » › simulation sans don.
+- [ ] Abandonner un paiement avec don puis revenir au tunnel : ligne « Don » au récapitulatif avec « Retirer » ; « Payer » part sans fenêtre.
+- [ ] Bouton « Faire un don » de la page de l'événement (don seul) : page de don inchangée.
 - [ ] Payer (simulation réussie) › la page Stripe/simulation montre le bon total.
 
 ### C3. Stock
@@ -176,7 +184,7 @@ pour retrouver « 10 € t-shirt inclus ».
 
 ### D5. Mode « chacun paie »
 - [ ] Créer un 2e groupe « Club test », mode « Chaque participant paie » › ajouter Lina (email neuf).
-- [ ] Email de Lina : « …puis le paiement » › lien › tunnel › documents › don › récapitulatif › payer › réussi.
+- [ ] Email de Lina : « …puis le paiement » › lien › tunnel › documents › récapitulatif › payer (fenêtre de don) › réussi.
 - **Attendu** : Lina « Inscrit » côté responsable ; c'est Lina qui a payé (admin › Commandes).
 
 ### D6. Relancer, retirer, lien

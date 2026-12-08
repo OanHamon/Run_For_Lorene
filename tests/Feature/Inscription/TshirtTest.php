@@ -15,8 +15,8 @@ use Illuminate\Support\Facades\Storage;
 use Livewire\Volt\Volt;
 
 /*
- * Lot C (retours de l'association, novembre 2026) : le t-shirt dans le tunnel, inclus par
- * défaut (épreuve à 10 € t-shirt inclus, 5 € sans), taille au choix, visuel et retrait.
+ * Le t-shirt dans le tunnel (refonte de décembre 2026) : payant, proposé par défaut avec un
+ * aperçu et le choix de la taille ; la case « Je ne veux pas de t-shirt » le retire.
  */
 
 beforeEach(function () {
@@ -25,7 +25,7 @@ beforeEach(function () {
     config(['rfl.options' => true, 'paiement.passerelle' => 'simulation']);
 
     $this->tshirt = OptionEvenement::where('libelle', 'T-shirt')->first();
-    $this->tshirt->update(['prix' => 5, 'incluse_par_defaut' => true]);
+    $this->tshirt->update(['prix' => 5]);
     $this->taille = fn (string $libelle) => $this->tshirt->declinaisons()->where('libelle', $libelle)->first();
 
     $this->marche = Course::where('nom', 'Marche 5 km')->first();
@@ -49,24 +49,27 @@ function jusquAuTshirt($tunnel, string $choix, string $prenom, string $naissance
         ->assertSet('etape', 'tshirt');
 }
 
-test('le t-shirt est inclus par défaut : taille obligatoire, ajouté au prix et payé avec l\'inscription', function () {
+test('le t-shirt est proposé par défaut : taille obligatoire, ajouté au prix et payé avec l\'inscription', function () {
     $this->actingAs($this->parent);
 
     $tunnel = Volt::test('inscription.tunnel')
-        ->assertSee('10 € t-shirt inclus')
-        ->assertSee('Étape 1 sur 7');
+        ->assertDontSee('t-shirt inclus')
+        ->assertSee('5 €')
+        ->assertSee('Étape 1 sur 6');
 
     jusquAuTshirt($tunnel, 'moi', 'Sam', '1985-06-01', $this->marche->id_course)
         ->assertSet('tshirtPris', true)
         ->assertSee('Ton t-shirt')
+        ->assertSee('5 € en plus de l\'inscription')
+        ->assertSee('Je ne veux pas de t-shirt')
+        ->assertSee('Visuel du t-shirt bientôt disponible')
         ->assertSee('À récupérer avec le bracelet')
         ->call('tshirtSuivant')
         ->assertHasErrors('tshirtTaille')
         ->call('choisirTaille', ($this->taille)('M')->id_declinaison)
         ->call('tshirtSuivant')
         ->assertHasNoErrors()
-        ->assertSet('etape', 'don')
-        ->call('donPasser')
+        ->assertSet('etape', 'recap')
         ->assertSee('T-shirt taille M')
         ->assertSet('totalPanier', 10.0)
         ->call('payer')
@@ -84,15 +87,17 @@ test('le t-shirt est inclus par défaut : taille obligatoire, ajouté au prix et
         ->and(($this->taille)('M')->restantes())->toBe(19);
 });
 
-test('on peut retirer le t-shirt : l\'inscription passe à 5 €', function () {
+test('« Je ne veux pas de t-shirt » : pas de taille demandée, l\'inscription reste à 5 €', function () {
     $this->actingAs($this->parent);
 
     jusquAuTshirt(Volt::test('inscription.tunnel'), 'moi', 'Sam', '1985-06-01', $this->marche->id_course)
         ->call('choisirTaille', ($this->taille)('S')->id_declinaison)
-        ->set('tshirtPris', false)
+        ->call('refuserTshirt', true)
+        ->assertSet('tshirtPris', false)
+        ->assertDontSee('À récupérer avec le bracelet')
         ->call('tshirtSuivant')
         ->assertHasNoErrors()
-        ->call('donPasser')
+
         ->assertSee('Sans t-shirt')
         ->assertSet('totalPanier', 5.0)
         ->call('payer');
@@ -106,8 +111,7 @@ test('modifier le t-shirt depuis le récapitulatif', function () {
 
     $tunnel = jusquAuTshirt(Volt::test('inscription.tunnel'), 'moi', 'Sam', '1985-06-01', $this->marche->id_course)
         ->call('choisirTaille', ($this->taille)('S')->id_declinaison)
-        ->call('tshirtSuivant')
-        ->call('donPasser');
+        ->call('tshirtSuivant');
 
     $tunnel->call('modifier', $tunnel->get('inscriptionId'), 'tshirt')
         ->assertSet('etape', 'tshirt')
@@ -144,7 +148,7 @@ test('deux personnes du panier sur la dernière pièce d\'une taille : la comman
     $tunnel = jusquAuTshirt(Volt::test('inscription.tunnel'), 'moi', 'Sam', '1985-06-01', $this->marche->id_course)
         ->call('choisirTaille', $s->id_declinaison)
         ->call('tshirtSuivant')
-        ->call('donPasser')
+
         ->call('ajouterParticipant');
 
     jusquAuTshirt($tunnel, 'nouveau', 'Lou', '2015-02-10', $this->marche->id_course)
@@ -162,8 +166,7 @@ test("options désactivées : pas d'étape t-shirt, prix sans t-shirt", function
     $this->actingAs($this->parent);
 
     Volt::test('inscription.tunnel')
-        ->assertDontSee('t-shirt inclus')
-        ->assertSee('Étape 1 sur 6')
+        ->assertSee('Étape 1 sur 5')
         ->call('choisirCourse', $this->marche->id_course)
         ->call('epreuveSuivant')
         ->call('choisirParticipant', 'moi')
@@ -171,30 +174,29 @@ test("options désactivées : pas d'étape t-shirt, prix sans t-shirt", function
         ->set('dateNaissance', '1985-06-01')
         ->call('participantSuivant')
         ->remplirDocuments()
-        ->assertSet('etape', 'don');
+        ->assertSet('etape', 'recap');
 });
 
-test("l'admin règle le visuel et l'inclusion par défaut ; la page de l'événement affiche « t-shirt inclus »", function () {
+test("l'admin règle le prix et le visuel ; le prix des épreuves n'inclut plus le t-shirt", function () {
     Storage::fake('local');
     $this->actingAs(admin(3));
     $url = "/admin/options/{$this->tshirt->id_option}";
 
-    $this->put($url, ['libelle' => 'T-shirt', 'prix' => '5', 'incluse_par_defaut' => '1', 'visuel_fichier' => UploadedFile::fake()->create('t.pdf', 10, 'application/pdf')])
+    $this->put($url, ['libelle' => 'T-shirt', 'prix' => '5', 'visuel_fichier' => UploadedFile::fake()->create('t.pdf', 10, 'application/pdf')])
         ->assertSessionHasErrors('visuel_fichier');
-    $this->put($url, ['libelle' => 'T-shirt', 'prix' => '5', 'incluse_par_defaut' => '1', 'visuel_fichier' => UploadedFile::fake()->image('tshirt.png', 400, 400)])
+    $this->put($url, ['libelle' => 'T-shirt', 'prix' => '5', 'visuel_fichier' => UploadedFile::fake()->image('tshirt.png', 400, 400)])
         ->assertSessionHasNoErrors();
 
     $option = $this->tshirt->fresh();
-    expect($option->incluse_par_defaut)->toBeTrue()->and($option->aUnVisuel())->toBeTrue();
+    expect($option->aUnVisuel())->toBeTrue();
 
     auth()->logout();
     $this->get(route('options.visuel', $option))->assertOk();
-    $this->get('/')->assertSee('t-shirt inclus');
+    $this->get('/')->assertDontSee('t-shirt inclus');
 
     $this->actingAs(admin(3));
-    $this->put($url, ['libelle' => 'T-shirt', 'prix' => '5', 'incluse_par_defaut' => '0', 'retirer_visuel' => '1'])->assertSessionHasNoErrors();
-    expect($this->tshirt->fresh()->incluse_par_defaut)->toBeFalse()
-        ->and($this->tshirt->fresh()->visuel)->toBeNull();
+    $this->put($url, ['libelle' => 'T-shirt', 'prix' => '5', 'retirer_visuel' => '1'])->assertSessionHasNoErrors();
+    expect($this->tshirt->fresh()->visuel)->toBeNull();
 });
 
 test('une taille choisie seulement dans un brouillon se supprime ; une fois commandée, non', function () {

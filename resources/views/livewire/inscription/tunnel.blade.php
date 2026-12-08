@@ -53,13 +53,15 @@ use Livewire\Volt\Component;
  * inscriptions redeviennent des brouillons et on reprend au récapitulatif.
  */
 new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lorène'])] class extends Component {
-    /** Étapes affichées (le paiement, chez Stripe, vient en dernier). Le t-shirt, seulement s'il est proposé. */
+    /**
+     * Étapes affichées (le paiement, chez Stripe, vient en dernier). Le t-shirt, seulement s'il est proposé.
+     * Le don n'est plus une étape : il est proposé dans une fenêtre au moment de payer (sauf don seul).
+     */
     public const ETAPES = [
         'epreuve' => 'Épreuve',
         'participant' => 'Tes infos',
         'documents' => 'Documents',
         'tshirt' => 'T-shirt',
-        'don' => 'Don',
         'recap' => 'Récapitulatif',
     ];
 
@@ -257,7 +259,7 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
             $this->etape = 'documents';
             $this->volet = $this->voletManquant($aCompleter);
         } elseif ($this->panier->isNotEmpty() && ! session()->has('tunnel.course')) {
-            $this->etape = session()->has('tunnel.don') ? 'recap' : 'don';
+            $this->etape = 'recap';
         } else {
             $this->allerEpreuve();
             $this->reprendreEpreuveChoisie();
@@ -367,16 +369,12 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
         return $this->brouillons->reject(fn (Inscription $i) => (bool) $i->groupe?->centralise())->values();
     }
 
-    /** Après les documents et le t-shirt : le don et le récapitulatif, ou la fin pour un groupe qui paie. */
+    /** Après les documents et le t-shirt : le récapitulatif, ou la fin pour un groupe qui paie. */
     private function etapeApresOptions(): string
     {
         $inscription = $this->inscriptionId ? $this->brouillons->firstWhere('id_inscription', $this->inscriptionId) : null;
 
-        return match (true) {
-            (bool) $inscription?->groupe?->centralise() => 'groupe',
-            session()->has('tunnel.don') => 'recap',
-            default => 'don',
-        };
+        return $inscription?->groupe?->centralise() ? 'groupe' : 'recap';
     }
 
     /** Options de l'écran « Pour qui ? ». */
@@ -533,13 +531,6 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
         return OptionEvenement::duTunnel($this->evenement);
     }
 
-    /** Supplément affiché avec le prix des épreuves quand le t-shirt est inclus par défaut. */
-    #[Computed]
-    public function supplementInclus(): float
-    {
-        return $this->tshirt?->incluse_par_defaut ? (float) $this->tshirt->prix : 0.0;
-    }
-
     /** @return array<string, array{int, string}> numéro et libellé de chaque étape affichée */
     #[Computed]
     public function etapes(): array
@@ -625,13 +616,14 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
                 ? $this->allerVolet($precedent, 'arriere')
                 : $this->aller('participant', 'arriere'),
             'tshirt' => $this->allerVolet('conditions', 'arriere'),
-            'don' => match (true) {
-                $this->inscriptionId && $this->tshirt => $this->aller('tshirt', 'arriere'),
-                (bool) $this->inscriptionId => $this->allerVolet('conditions', 'arriere'),
-                $this->donSeul && $this->panier->isEmpty() => $this->redirectRoute('home'),
-                default => $this->aller('recap', 'arriere'),
+            // Le panneau Don ne sert plus qu'au don seul, ouvert depuis la page de l'événement.
+            'don' => $this->panier->isEmpty() ? $this->redirectRoute('home') : $this->aller('recap', 'arriere'),
+            // Retour sur la dernière personne saisie (son t-shirt ou ses conditions), sinon la page de l'événement.
+            'recap' => match (true) {
+                ! $this->panier->firstWhere('id_inscription', $this->inscriptionId) => $this->redirectRoute('home'),
+                (bool) $this->tshirt => $this->aller('tshirt', 'arriere'),
+                default => $this->allerVolet('conditions', 'arriere'),
             },
-            'recap' => $this->aller('don', 'arriere'),
         };
 
         return true;
@@ -697,13 +689,13 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
         $this->chargerTshirt($inscription);
     }
 
-    /** Choix de t-shirt déjà fait, sinon le réglage de l'option (coché par défaut ou non). */
+    /** Choix de t-shirt déjà fait, sinon proposé par défaut (la case « Je ne veux pas de t-shirt » le retire). */
     private function chargerTshirt(Inscription $inscription): void
     {
         $option = $this->tshirt;
         $choix = $option ? $inscription->declinaisons()->whereIn('id_declinaison', $option->declinaisons->pluck('id_declinaison'))->first() : null;
 
-        $this->tshirtPris = $choix ? true : (bool) $option?->incluse_par_defaut;
+        $this->tshirtPris = $option !== null;
         $this->tshirtTaille = $choix?->id_declinaison;
     }
 
@@ -742,10 +734,14 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
         $etape === 'documents' ? $this->allerVolet('decharge', 'arriere') : $this->aller($etape, 'arriere');
     }
 
-    public function modifierDon(): void
+    /** Retire le don repris d'une commande abandonnée : la question sera reposée au moment de payer. */
+    public function retirerDon(): void
     {
-        $this->inscriptionId = null;
-        $this->aller('don', 'arriere');
+        $this->don = '';
+        $this->recuFiscal = false;
+        $this->anonyme = false;
+        session()->forget(['tunnel.don', 'tunnel.recu', 'tunnel.anonyme']);
+        unset($this->totalPanier);
     }
 
     public function retirer(int $idInscription): void
@@ -1205,7 +1201,7 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
         return true;
     }
 
-    /** Volet qui suit $fait dans l'étape Documents, puis le don (ou le récapitulatif s'il est déjà choisi). */
+    /** Volet qui suit $fait dans l'étape Documents, puis le t-shirt ou le récapitulatif. */
     private function voletSuivant(string $fait): void
     {
         unset($this->brouillons, $this->panier, $this->alertesPanier);
@@ -1223,8 +1219,15 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
     }
 
     // ------------------------------------------------------------------
-    // Étape T-shirt : inclus par défaut (on peut le retirer), taille, visuel et retrait
+    // Étape T-shirt : proposé par défaut (payant), taille, aperçu, case « Je ne veux pas de t-shirt »
     // ------------------------------------------------------------------
+
+    /** Case « Je ne veux pas de t-shirt ». */
+    public function refuserTshirt(bool $refuse): void
+    {
+        $this->tshirtPris = ! $refuse;
+        $this->resetErrorBag('tshirtTaille');
+    }
 
     public function choisirTaille(int $id): void
     {
@@ -1242,7 +1245,7 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
         $taille = null;
 
         if ($this->tshirtPris) {
-            $this->validate(['tshirtTaille' => 'required|integer'], ['tshirtTaille.required' => 'Choisis une taille, ou indique que tu ne prends pas de t-shirt.']);
+            $this->validate(['tshirtTaille' => 'required|integer'], ['tshirtTaille.required' => 'Choisis une taille, ou coche « Je ne veux pas de t-shirt ».']);
 
             $taille = $option->declinaisons->firstWhere('id_declinaison', $this->tshirtTaille);
 
@@ -1380,15 +1383,13 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
         $this->resetErrorBag('don');
     }
 
-    public function donPasser(): void
+    public function donSuivant(): void
     {
-        $this->don = '';
-        $this->recuFiscal = false;
-        $this->anonyme = false;
+        $this->validerDon();
         $this->enregistrerDon();
     }
 
-    public function donSuivant(): void
+    private function validerDon(): void
     {
         $this->don = str_replace([',', ' ', '€'], ['.', '', ''], trim($this->don));
 
@@ -1399,11 +1400,9 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
             'don.regex' => 'Indique un montant en euros, par exemple 15 ou 15,50.',
             'don.max' => 'Pour un don de plus de 10 000 €, contacte directement l\'association.',
         ]);
-
-        $this->enregistrerDon();
     }
 
-    private function enregistrerDon(): void
+    private function enregistrerDon(bool $versRecap = true): void
     {
         if ($this->montantDon() <= 0) {
             $this->recuFiscal = false;
@@ -1417,12 +1416,41 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
         ]);
 
         unset($this->totalPanier);
-        $this->aller('recap');
+
+        if ($versRecap) {
+            $this->aller('recap');
+        }
     }
 
     // ------------------------------------------------------------------
-    // Étape Récapitulatif (écran 08) → paiement (écran 09)
+    // Étape Récapitulatif (écran 08) → fenêtre « Un don ? » → paiement (écran 09)
     // ------------------------------------------------------------------
+
+    /** Fenêtre de don, réponse « Non » : on paie sans don. */
+    public function payerSansDon()
+    {
+        $this->don = '';
+        $this->recuFiscal = false;
+        $this->anonyme = false;
+
+        return $this->payer();
+    }
+
+    /** Fenêtre de don, réponse « Oui » puis montant : le don rejoint la commande. */
+    public function payerAvecDon()
+    {
+        $this->validerDon();
+
+        if ($this->montantDon() <= 0) {
+            $this->addError('don', 'Choisis un montant, ou réponds « Non » pour passer au paiement.');
+
+            return null;
+        }
+
+        $this->enregistrerDon(versRecap: false);
+
+        return $this->payer();
+    }
 
     public function payer()
     {
@@ -1579,7 +1607,7 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
                                 <p class="text-sm text-gris-texte">
                                     Départ {{ $course->depart }}@if ($course->distance) &middot; {{ $course->distance }}@endif
                                     @unless ($this->participant) &middot; {{ $course->public }}@endunless
-                                    &middot; {{ $course->prix === null ? 'Tarif indisponible' : ($course->plusieursTarifs ? 'dès ' : '').$this->euros($course->prix + $this->supplementInclus).($this->supplementInclus > 0 ? ' t-shirt inclus' : '') }}
+                                    &middot; {{ $course->prix === null ? 'Tarif indisponible' : ($course->plusieursTarifs ? 'dès ' : '').$this->euros($course->prix) }}
                                 </p>
                             </div>
                             @if ($course->complet)
@@ -1878,26 +1906,33 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
         @endif
     @endif
 
-    {{-- Don (écran 07) --}}
-    {{-- T-shirt : inclus par défaut, on peut le retirer ; taille, visuel et retrait --}}
+    {{-- T-shirt : proposé par défaut (payant), aperçu, taille, case « Je ne veux pas de t-shirt » --}}
     @if ($etape === 'tshirt' && $this->tshirt && $this->participant)
         @php
             $option = $this->tshirt;
-            $pourQui = $this->estMoi ? 'ton' : 'le';
+            $prixTshirt = (float) $option->prix;
             $retrait = $this->evenement->retraitEnClair();
         @endphp
         <h1 class="font-display text-2xl text-vert">{{ $this->estMoi ? 'Ton t-shirt' : 'Le t-shirt de '.$this->participant->user->prenom }}</h1>
         <p class="mt-1 mb-6 text-sm text-gris-texte">
-            @if ($option->incluse_par_defaut)
-                Il est inclus avec l'inscription{{ (float) $option->prix > 0 ? ' ('.$this->euros((float) $option->prix).')' : '' }} : choisis {{ $pourQui }} taille, ou retire-le.
-            @else
-                {{ $option->libelle }} de l'événement{{ (float) $option->prix > 0 ? ', '.$this->euros((float) $option->prix) : ', offert' }} : à toi de voir.
-            @endif
+            {{ $option->libelle }} de l'événement{{ $prixTshirt > 0 ? ' : '.$this->euros($prixTshirt).' en plus de l\'inscription.' : ', offert avec l\'inscription.' }}
         </p>
 
-        @if ($option->aUnVisuel())
-            <img src="{{ route('options.visuel', $option) }}" alt="{{ $option->libelle }} de {{ $this->evenement->nom }}" class="mx-auto mb-6 max-h-64 w-auto rounded-3xl ring-1 ring-bordure">
-        @endif
+        <div @class(['mb-6 transition-opacity', 'opacity-40' => ! $tshirtPris])>
+            @if ($option->aUnVisuel())
+                <img src="{{ route('options.visuel', $option) }}" alt="{{ $option->libelle }} de {{ $this->evenement->nom }}" class="mx-auto max-h-64 w-auto rounded-3xl ring-1 ring-bordure">
+            @else
+                {{-- Placeholder en attendant le visuel définitif (envoyé depuis l'admin, fiche de l'option) --}}
+                <figure class="mx-auto flex max-w-xs flex-col items-center rounded-3xl bg-vert-clair px-6 py-6 ring-1 ring-bordure">
+                    <svg viewBox="0 0 200 180" class="h-40 w-auto" role="img" aria-label="Aperçu du t-shirt">
+                        <path d="M70 12 L40 22 L8 52 L32 80 L50 66 L50 170 L150 170 L150 66 L168 80 L192 52 L160 22 L130 12 C124 28 112 36 100 36 C88 36 76 28 70 12 Z"
+                            class="fill-white stroke-vert" stroke-width="4" stroke-linejoin="round" />
+                        <path d="M70 12 C76 28 88 36 100 36 C112 36 124 28 130 12" class="fill-none stroke-vert-doux" stroke-width="4" stroke-linecap="round" />
+                    </svg>
+                    <figcaption class="mt-3 text-sm text-vert">Visuel du t-shirt bientôt disponible</figcaption>
+                </figure>
+            @endif
+        </div>
 
         <fieldset @disabled(! $tshirtPris)>
             <legend class="mb-2 text-sm font-bold text-vert-sombre">Taille</legend>
@@ -1907,12 +1942,13 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
                     <button type="button" role="radio" wire:key="taille-{{ $taille->id_declinaison }}"
                         aria-checked="{{ $tshirtPris && $tshirtTaille === $taille->id_declinaison ? 'true' : 'false' }}"
                         wire:click="choisirTaille({{ $taille->id_declinaison }})"
-                        @disabled($epuisee)
+                        @disabled($epuisee || ! $tshirtPris)
                         @class([
                             'rounded-2xl border-2 px-3 py-3 text-center font-display transition-colors focus-visible:outline-2 focus-visible:outline-vert',
                             'cursor-not-allowed border-bordure text-gris-texte line-through opacity-50' => $epuisee,
+                            'cursor-not-allowed border-bordure text-gris-texte opacity-50' => ! $epuisee && ! $tshirtPris,
                             'border-vert bg-vert-clair text-vert' => ! $epuisee && $tshirtPris && $tshirtTaille === $taille->id_declinaison,
-                            'border-bordure text-vert-sombre hover:border-vert/50' => ! $epuisee && ! ($tshirtPris && $tshirtTaille === $taille->id_declinaison),
+                            'border-bordure text-vert-sombre hover:border-vert/50' => ! $epuisee && $tshirtPris && $tshirtTaille !== $taille->id_declinaison,
                         ])>
                         {{ $taille->libelle }}
                         @if ($epuisee)<span class="sr-only">(épuisée)</span>@endif
@@ -1923,17 +1959,21 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
         @error('tshirtTaille') <p class="rfl-erreur">{{ $message }}</p> @enderror
 
         <label class="mt-5 flex items-start gap-3 text-sm text-vert-sombre">
-            <input type="checkbox" wire:model.live="tshirtPris" class="mt-0.5 h-5 w-5 shrink-0 rounded border-bordure text-vert focus:ring-vert">
-            <span>{{ $option->incluse_par_defaut ? 'Je prends le t-shirt' : 'Je veux le t-shirt' }}@if ((float) $option->prix > 0) <span class="text-gris-texte">({{ $option->incluse_par_defaut ? 'décoche pour retirer '.$this->euros((float) $option->prix) : '+ '.$this->euros((float) $option->prix) }})</span>@endif</span>
+            <input type="checkbox" @checked(! $tshirtPris) wire:click="refuserTshirt($event.target.checked)" class="mt-0.5 h-5 w-5 shrink-0 rounded border-bordure text-vert focus:ring-vert">
+            <span>Je ne veux pas de t-shirt</span>
         </label>
 
-        <p class="mt-6 rounded-2xl bg-vert-clair px-4 py-3 text-sm text-vert">
-            {{ $retrait ? "À récupérer avec le bracelet au retrait : {$retrait}." : 'À récupérer avec le bracelet au retrait : la date et le lieu te seront communiqués.' }}
-        </p>
+        @if ($tshirtPris)
+            <p class="mt-6 rounded-2xl bg-vert-clair px-4 py-3 text-sm text-vert">
+                {{ $retrait ? "À récupérer avec le bracelet au retrait : {$retrait}." : 'À récupérer avec le bracelet au retrait : la date et le lieu te seront communiqués.' }}
+            </p>
+        @endif
 
         <div class="mt-8 flex items-center justify-between">
             <button type="button" wire:click="retour" class="rfl-lien">Retour</button>
-            <button type="button" wire:click="tshirtSuivant" wire:loading.attr="disabled" @disabled($tshirtPris && ! $tshirtTaille) class="rfl-btn">Continuer</button>
+            <button type="button" wire:click="tshirtSuivant" wire:loading.attr="disabled" @disabled($tshirtPris && ! $tshirtTaille) class="rfl-btn">
+                {{ $tshirtPris && $prixTshirt > 0 ? 'Continuer (+ '.$this->euros($prixTshirt).')' : 'Continuer' }}
+            </button>
         </div>
     @endif
 
@@ -1951,15 +1991,11 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
         </div>
     @endif
 
+    {{-- Don seul (bouton « Faire un don » de la page de l'événement). Avec des inscriptions, le don est proposé au moment de payer. --}}
     @if ($etape === 'don')
         <form wire:submit="donSuivant" novalidate>
-            @if ($donSeul && $this->panier->isEmpty())
-                <h1 class="font-display text-2xl text-vert">Faire un don</h1>
-                <p class="mt-1 mb-6 text-sm text-gris-texte">Chaque euro va à la cause de Run For Lorène : la santé mentale des jeunes.</p>
-            @else
-                <h1 class="font-display text-2xl text-vert">Un coup de pouce en plus ?</h1>
-                <p class="mt-1 mb-6 text-sm text-gris-texte">Facultatif. Chaque euro va à la cause de Run For Lorène : la santé mentale des jeunes.</p>
-            @endif
+            <h1 class="font-display text-2xl text-vert">Faire un don</h1>
+            <p class="mt-1 mb-6 text-sm text-gris-texte">Chaque euro va à la cause de Run For Lorène : la santé mentale des jeunes.</p>
 
             <div class="flex flex-wrap gap-2">
                 @foreach ([5, 10, 20, 50] as $montant)
@@ -1988,12 +2024,7 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
 
             <div class="mt-8 flex items-center justify-between">
                 <button type="button" wire:click="retour" class="rfl-lien">Retour</button>
-                <div class="flex items-center gap-4">
-                    @unless ($donSeul && $this->panier->isEmpty())
-                        <button type="button" wire:click="donPasser" class="rfl-lien">Passer</button>
-                    @endunless
-                    <button type="submit" class="rfl-btn" @disabled($this->montantDon() <= 0)>{{ $donSeul && $this->panier->isEmpty() ? 'Continuer' : 'Ajouter' }} {{ $this->euros($this->montantDon()) }}</button>
-                </div>
+                <button type="submit" class="rfl-btn" @disabled($this->montantDon() <= 0)>Continuer {{ $this->euros($this->montantDon()) }}</button>
             </div>
         </form>
     @endif
@@ -2042,14 +2073,16 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
                 </div>
             @endforeach
 
-            <div class="flex items-start justify-between gap-3 py-4">
-                <div>
-                    <p class="text-sm text-gris-texte">Don</p>
-                    <p class="font-display text-vert">{{ $this->montantDon() > 0 ? $this->euros($this->montantDon()) : 'Pas de don' }}</p>
-                    @if ($this->montantDon() > 0 && $recuFiscal) <p class="text-sm text-gris-texte">Reçu fiscal demandé</p> @endif
+            @if ($this->montantDon() > 0)
+                <div class="flex items-start justify-between gap-3 py-4">
+                    <div>
+                        <p class="text-sm text-gris-texte">Don</p>
+                        <p class="font-display text-vert">{{ $this->euros($this->montantDon()) }}</p>
+                        @if ($recuFiscal) <p class="text-sm text-gris-texte">Reçu fiscal demandé</p> @endif
+                    </div>
+                    <button type="button" wire:click="retirerDon" class="text-sm font-bold text-erreur hover:underline">Retirer</button>
                 </div>
-                <button type="button" wire:click="modifierDon" class="text-sm rfl-lien">Modifier</button>
-            </div>
+            @endif
         </div>
 
         @if ($this->evenement->inscriptionsOuvertes())
@@ -2061,16 +2094,89 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
             <p class="font-display text-lg text-vert">{{ $this->euros($this->totalPanier) }}</p>
         </div>
 
-        <div class="mt-8 flex items-center justify-between">
-            <button type="button" wire:click="retour" class="rfl-lien">Retour</button>
-            <button type="button" wire:click="payer" wire:loading.attr="disabled" @disabled($this->alertesPanier || ($this->panier->isEmpty() && $this->montantDon() <= 0)) class="rfl-btn">
-                <span wire:loading.remove wire:target="payer">{{ $this->totalPanier > 0 ? 'Payer '.$this->euros($this->totalPanier) : 'Valider mon inscription' }}</span>
-                <span wire:loading wire:target="payer">Un instant…</span>
-            </button>
+        @php
+            $payable = ! $this->alertesPanier && ($this->panier->isNotEmpty() || $this->montantDon() > 0);
+            $libellePayer = fn (float $total) => $total > 0 ? 'Payer '.$this->euros($total) : 'Valider mon inscription';
+        @endphp
+
+        {{--
+            « Payer » : sans don déjà choisi, une fenêtre demande d'abord « Un don ? ».
+            Non → paiement direct. Oui → montants, reçu fiscal, puis paiement avec le don.
+        --}}
+        <div x-data="{ ouvert: false, oui: false }" x-on:keydown.escape.window="ouvert = false">
+            <div class="mt-8 flex items-center justify-between">
+                <button type="button" wire:click="retour" class="rfl-lien">Retour</button>
+                @if ($this->montantDon() > 0)
+                    <button type="button" wire:click="payer" wire:loading.attr="disabled" @disabled(! $payable) class="rfl-btn">
+                        <span wire:loading.remove wire:target="payer">{{ $libellePayer($this->totalPanier) }}</span>
+                        <span wire:loading wire:target="payer">Un instant…</span>
+                    </button>
+                @else
+                    <button type="button" x-on:click="ouvert = true; oui = false" @disabled(! $payable) class="rfl-btn">{{ $libellePayer($this->totalPanier) }}</button>
+                @endif
+            </div>
+            @if ($this->totalPanier > 0)
+                <p class="mt-4 text-center text-xs text-gris-texte">Paiement sécurisé par carte, Apple Pay ou Google Pay.{{ $this->panier->isNotEmpty() ? ' Ta place est réservée 30 minutes pendant le paiement.' : '' }}</p>
+            @endif
+
+            @if ($this->montantDon() <= 0)
+                <div x-cloak x-show="ouvert" x-transition.opacity class="fixed inset-0 z-50 flex items-end justify-center bg-vert-sombre/60 p-4 sm:items-center"
+                    role="dialog" aria-modal="true" aria-labelledby="titre-don" x-on:click.self="ouvert = false">
+                    <div class="w-full max-w-md rounded-[28px] bg-white p-6 sm:p-8" x-trap.noscroll="ouvert">
+                        <img src="/images/pictos/don.png" alt="" class="mb-3 h-14 w-14" aria-hidden="true">
+                        <h2 id="titre-don" class="font-display text-xl text-vert">Tu veux faire un don pour la cause ?</h2>
+                        <p class="mt-2 text-sm text-gris-texte">Facultatif. Chaque euro va à la santé mentale des jeunes.</p>
+
+                        {{-- Question --}}
+                        <div x-show="! oui" class="mt-6 flex flex-col gap-3">
+                            <button type="button" x-on:click="oui = true" class="rfl-btn w-full justify-center">Oui, je fais un don</button>
+                            <button type="button" wire:click="payerSansDon" wire:loading.attr="disabled" class="rfl-btn-secondaire w-full justify-center">
+                                <span wire:loading.remove wire:target="payerSansDon">Non, passer au paiement</span>
+                                <span wire:loading wire:target="payerSansDon">Un instant…</span>
+                            </button>
+                        </div>
+
+                        {{-- Montant du don --}}
+                        <form x-show="oui" x-cloak wire:submit="payerAvecDon" novalidate class="mt-6">
+                            <div class="flex flex-wrap gap-2">
+                                @foreach ([5, 10, 20, 50] as $montant)
+                                    <button type="button" wire:click="choisirDon({{ $montant }})" aria-pressed="{{ $don === (string) $montant ? 'true' : 'false' }}" class="rounded-full border px-5 py-2 text-sm font-bold transition-colors focus-visible:outline-2 focus-visible:outline-vert {{ $don === (string) $montant ? 'border-vert bg-vert-clair text-vert' : 'border-bordure text-vert-sombre hover:border-vert/50' }}">
+                                        {{ $montant }} €
+                                    </button>
+                                @endforeach
+                            </div>
+
+                            <label for="don-modal" class="rfl-label mt-5">Autre montant (en euros)</label>
+                            <input wire:model.live.debounce.400ms="don" id="don-modal" type="text" inputmode="decimal" placeholder="0" class="rfl-champ">
+                            @error('don') <p class="rfl-erreur">{{ $message }}</p> @enderror
+
+                            @if ($this->montantDon() > 0)
+                                <div class="mt-4 space-y-3">
+                                    <label class="flex items-start gap-3 text-sm text-vert-sombre">
+                                        <input wire:model="recuFiscal" type="checkbox" class="mt-0.5 h-5 w-5 shrink-0 rounded border-bordure text-vert focus:ring-vert">
+                                        <span>Je souhaite un reçu fiscal <span class="text-gris-texte">(réduction d'impôt de 66 % du don)</span></span>
+                                    </label>
+                                    <label class="flex items-start gap-3 text-sm text-vert-sombre">
+                                        <input wire:model="anonyme" type="checkbox" class="mt-0.5 h-5 w-5 shrink-0 rounded border-bordure text-vert focus:ring-vert">
+                                        <span>Rester anonyme dans les remerciements publics</span>
+                                    </label>
+                                </div>
+                            @endif
+
+                            @error('commande') <p class="mt-4 rfl-alerte-erreur" role="alert">{{ $message }}</p> @enderror
+
+                            <button type="submit" wire:loading.attr="disabled" @disabled($this->montantDon() <= 0) class="rfl-btn mt-6 w-full justify-center">
+                                <span wire:loading.remove wire:target="payerAvecDon">{{ $libellePayer($this->totalPanier) }}{{ $this->montantDon() > 0 ? ' (don de '.$this->euros($this->montantDon()).' compris)' : '' }}</span>
+                                <span wire:loading wire:target="payerAvecDon">Un instant…</span>
+                            </button>
+                            <button type="button" x-on:click="oui = false" class="rfl-lien mt-4 block w-full text-center">Finalement, non</button>
+                        </form>
+
+                        <button type="button" x-on:click="ouvert = false" class="rfl-lien mt-4 block w-full text-center text-sm" x-show="! oui">Revenir au récapitulatif</button>
+                    </div>
+                </div>
+            @endif
         </div>
-        @if ($this->totalPanier > 0)
-            <p class="mt-4 text-center text-xs text-gris-texte">Paiement sécurisé par carte, Apple Pay ou Google Pay.{{ $this->panier->isNotEmpty() ? ' Ta place est réservée 30 minutes pendant le paiement.' : '' }}</p>
-        @endif
     @endif
 
     </div>

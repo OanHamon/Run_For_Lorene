@@ -175,7 +175,6 @@ class OptionController extends Controller implements HasMiddleware
         $donnees = $request->validate([
             'libelle' => ['required', 'string', 'max:100'],
             'prix' => ['required', 'numeric', 'min:0', 'max:999999.99', 'decimal:0,2'],
-            'incluse_par_defaut' => ['nullable', 'boolean'],
             'visuel_fichier' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:4096'],
             'retirer_visuel' => ['nullable', 'boolean'],
         ], [
@@ -187,7 +186,6 @@ class OptionController extends Controller implements HasMiddleware
         return [
             'libelle' => $donnees['libelle'],
             'prix' => $donnees['prix'],
-            'incluse_par_defaut' => $request->boolean('incluse_par_defaut'),
         ];
     }
 

@@ -109,8 +109,8 @@ test('chacun paie : le participant complète son inscription depuis le lien, pai
     $inscription = Inscription::where('id_groupe', $groupe->id_groupe)->sole();
 
     completerDepuisLeLien($inscription)
-        ->assertSet('etape', 'don')
-        ->call('donPasser')
+        ->assertSet('etape', 'recap')
+
         ->assertSee('Noé Élève')
         ->call('payer')
         ->assertHasNoErrors();

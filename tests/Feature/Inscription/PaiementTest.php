@@ -43,7 +43,7 @@ function commandeEnAttente(User $user, Course $course): array
         ->set('dateNaissance', '1985-06-01')
         ->call('participantSuivant')
         ->remplirDocuments()
-        ->call('donPasser')
+
         ->call('payer')
         ->assertHasNoErrors();
 
@@ -348,7 +348,7 @@ test('deux participants du panier sur la dernière place : la commande est refus
             ->remplirDocuments();
     }
 
-    $tunnel->call('donPasser')->call('payer')->assertHasErrors('commande');
+    $tunnel->call('payer')->assertHasErrors('commande');
     expect(Commande::count())->toBe(0)
         ->and(Inscription::where('statut', Inscription::BROUILLON)->count())->toBe(2);
 });

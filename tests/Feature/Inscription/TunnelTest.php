@@ -49,7 +49,7 @@ test("sans compte, le tunnel commence par le choix de l'épreuve", function () {
     $this->get('/inscription')->assertOk()
         ->assertSee('Choisis ton épreuve')
         ->assertSee('Course 10 km')
-        ->assertSee('Étape 1 sur 6')
+        ->assertSee('Étape 1 sur 5')
         ->assertDontSee('Mon espace');
 });
 
@@ -84,7 +84,7 @@ test('sans compte : épreuve, infos, documents, paiement, puis le compte est pro
         ->and(session(PayeurTunnel::CLE))->toBe($alex->id_user)
         ->and(auth()->check())->toBeFalse();
 
-    $tunnel->remplirDocuments()->call('donPasser')->assertSet('etape', 'recap')->call('payer')->assertHasNoErrors();
+    $tunnel->remplirDocuments()->assertSet('etape', 'recap')->call('payer')->assertHasNoErrors();
 
     $commande = Commande::sole();
     expect($commande->id_user)->toBe($alex->id_user);
@@ -130,7 +130,7 @@ test('sans compte, inscrire son enfant : on demande qui inscrit ; son contact se
         ->and($lou->code_postal)->toBe('44100');
 
     // Deuxième personne de la même commande : l'adresse et le contact sont repris.
-    $tunnel->remplirDocuments()->call('donPasser')->call('ajouterParticipant')
+    $tunnel->remplirDocuments()->call('ajouterParticipant')
         ->assertSet('etape', 'epreuve')
         ->call('choisirCourse', ($this->course)('Marche 5 km')->id_course)
         ->call('epreuveSuivant')
@@ -195,9 +195,6 @@ test('un parent inscrit un enfant et lui-même, paie, et chacun reçoit un dossa
     $tunnel = Volt::test('inscription.tunnel')->assertSet('etape', 'epreuve');
 
     inscrire($tunnel, 'moi', 'Sam', '1985-06-01', ($this->course)('Course 10 km')->id_course)
-        ->assertSet('etape', 'don')
-        ->call('choisirDon', 10)
-        ->call('donSuivant')
         ->assertSet('etape', 'recap');
 
     $tunnel->call('ajouterParticipant')->assertSet('etape', 'epreuve');
@@ -210,8 +207,8 @@ test('un parent inscrit un enfant et lui-même, paie, et chacun reçoit un dossa
     expect($enfant->user->email)->toBeNull()
         ->and($enfant->user->mot_de_passe)->toBeNull();
 
-    // 25 € + 5 € + 10 € de don
-    $tunnel->assertSee('40 €')->call('payer')->assertHasNoErrors();
+    // 25 € + 5 €, puis 10 € de don proposés dans la fenêtre au moment de payer
+    $tunnel->assertSee('30 €')->call('choisirDon', 10)->call('payerAvecDon')->assertHasNoErrors();
 
     $commande = Commande::first();
     expect((float) $commande->montant_total)->toBe(40.0)
@@ -366,7 +363,7 @@ test('les consentements obligatoires bloquent la suite, le droit à l\'image est
         ->assertHasErrors(['accepteRgpd'])
         ->assertSet('volet', 'conditions');
 
-    $tunnel->set(['accepteRgpd' => true, 'accepteImage' => false])->call('conditionsSuivant')->assertSet('etape', 'don');
+    $tunnel->set(['accepteRgpd' => true, 'accepteImage' => false])->call('conditionsSuivant')->assertSet('etape', 'recap');
 
     $inscription = Inscription::sole();
     expect($inscription->consentementsComplets())->toBeTrue()
@@ -448,7 +445,7 @@ test('retirer une personne du panier', function () {
     $this->actingAs($this->parent);
 
     $tunnel = Volt::test('inscription.tunnel');
-    inscrire($tunnel, 'moi', 'Sam', '1985-06-01', ($this->course)('Marche 5 km')->id_course)->call('donPasser');
+    inscrire($tunnel, 'moi', 'Sam', '1985-06-01', ($this->course)('Marche 5 km')->id_course);
 
     $id = Inscription::sole()->id_inscription;
     $tunnel->call('retirer', $id)->assertSet('etape', 'epreuve');
@@ -499,13 +496,14 @@ test("inscription d'une traite : revenir dans le tunnel sans avoir payé repart 
     $tunnel = Volt::test('inscription.tunnel');
     inscrire($tunnel, 'moi', 'Sam', '1985-06-01', ($this->course)('Marche 5 km')->id_course)
         ->set('don', '5')
-        ->call('donSuivant')
-        ->call('payer');
+        ->call('payerAvecDon');
     $commande = Commande::sole();
 
+    // Le don repris s'affiche au récapitulatif ; « Payer » part alors sans reposer la question.
     Volt::test('inscription.tunnel')
         ->assertSet('etape', 'recap')
         ->assertSet('don', '5')
+        ->assertSee('Retirer')
         ->assertDontSee('Un paiement t\'attend', false);
 
     expect($commande->fresh()->statut)->toBe(Commande::ABANDONNEE)
@@ -520,7 +518,7 @@ test('une commande à 0 € est validée sans passer par le paiement', function 
 
     $tunnel = Volt::test('inscription.tunnel');
     inscrire($tunnel, 'moi', 'Sam', '1985-06-01', ($this->course)('Marche 5 km')->id_course)
-        ->call('donPasser')
+
         ->call('payer');
 
     $commande = Commande::sole();
@@ -535,10 +533,56 @@ test('le don accepte la virgule et refuse les montants farfelus', function () {
 
     $tunnel = Volt::test('inscription.tunnel');
     inscrire($tunnel, 'moi', 'Sam', '1985-06-01', ($this->course)('Marche 5 km')->id_course)
-        ->set('don', '-5')->call('donSuivant')->assertHasErrors('don')
-        ->set('don', '12,345')->call('donSuivant')->assertHasErrors('don')
-        ->set('don', '12,50')->call('donSuivant')->assertHasNoErrors()->assertSet('etape', 'recap')
-        ->assertSee('12,50 €');
+        ->set('don', '-5')->call('payerAvecDon')->assertHasErrors('don')
+        ->set('don', '12,345')->call('payerAvecDon')->assertHasErrors('don')
+        ->set('don', '0')->call('payerAvecDon')->assertHasErrors('don');
+
+    expect(Commande::count())->toBe(0);
+
+    $tunnel->set('don', '12,50')->call('payerAvecDon')->assertHasNoErrors();
+    expect((float) Commande::sole()->don->montant)->toBe(12.5);
+});
+
+test("le don n'est plus une étape : au récapitulatif, « Payer » demande d'abord « Un don ? »", function () {
+    $this->actingAs($this->parent);
+
+    $tunnel = Volt::test('inscription.tunnel');
+    inscrire($tunnel, 'moi', 'Sam', '1985-06-01', ($this->course)('Marche 5 km')->id_course)
+        ->assertSet('etape', 'recap')
+        ->assertDontSee('Pas de don')
+        ->assertSee('Tu veux faire un don pour la cause ?')
+        ->assertSee('Non, passer au paiement');
+
+    // « Non » : on paie sans don, même si un montant avait été tapé puis abandonné.
+    $tunnel->set('don', '20')->set('recuFiscal', true)->call('payerSansDon')->assertHasNoErrors();
+
+    expect(Commande::sole()->don)->toBeNull();
+});
+
+test('« Oui » dans la fenêtre : le don et le reçu fiscal rejoignent la commande', function () {
+    $this->actingAs($this->parent);
+
+    $tunnel = Volt::test('inscription.tunnel');
+    inscrire($tunnel, 'moi', 'Sam', '1985-06-01', ($this->course)('Marche 5 km')->id_course)
+        ->call('choisirDon', 20)
+        ->set('recuFiscal', true)
+        ->call('payerAvecDon')
+        ->assertHasNoErrors();
+
+    $don = Commande::sole()->don;
+    expect((float) $don->montant)->toBe(20.0)
+        ->and($don->recu_fiscal_demande)->toBeTrue();
+});
+
+test('le retour depuis le récapitulatif ramène aux documents de la dernière personne', function () {
+    $this->actingAs($this->parent);
+
+    $tunnel = Volt::test('inscription.tunnel');
+    inscrire($tunnel, 'moi', 'Sam', '1985-06-01', ($this->course)('Marche 5 km')->id_course)
+        ->assertSet('etape', 'recap')
+        ->call('retour')
+        ->assertSet('etape', 'documents')
+        ->assertSet('volet', 'conditions');
 });
 
 test("on ne peut pas modifier le participant géré d'un autre compte", function () {
@@ -580,7 +624,7 @@ test("inscription réglée puis annulée par l'association : pas de réinscripti
 test('inscription annulée avant tout paiement : la réinscription en ligne reste possible', function () {
     $this->actingAs($this->parent);
     $tunnel = inscrire(Volt::test('inscription.tunnel'), 'moi', 'Sam', '1985-06-01', ($this->course)('Marche 5 km')->id_course)
-        ->call('donPasser')
+
         ->call('payer');
     app(AnnulerInscription::class)(Inscription::sole());
     expect(Inscription::sole()->statut)->toBe(Inscription::ANNULEE);

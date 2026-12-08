@@ -93,7 +93,7 @@ test('un adulte remplit la décharge puis les conditions, sans questionnaire de 
         ->assertSee('2 sur 2')
         ->assertSee('traitement des données personnelles')
         ->call('conditionsSuivant')
-        ->assertSet('etape', 'don');
+        ->assertSet('etape', 'recap');
 
     $inscription = Inscription::sole();
     expect($inscription->santeRequise())->toBeFalse()
@@ -195,7 +195,7 @@ test('le questionnaire de santé d\'un mineur ne peut pas être sauté', functio
 });
 
 test('les réponses sont chiffrées en base et liées à la question posée, pour ce coureur', function () {
-    auxSante()->call('santeSuivant')->call('conditionsSuivant')->assertSet('etape', 'don');
+    auxSante()->call('santeSuivant')->call('conditionsSuivant')->assertSet('etape', 'recap');
 
     $inscription = Inscription::sole();
     $questionnaires = app(Questionnaires::class);
@@ -217,7 +217,7 @@ test('les réponses sont chiffrées en base et liées à la question posée, pou
 });
 
 test('revenir aux documents reprend les réponses ; les modifier archive l\'ancien questionnaire', function () {
-    $tunnel = auxSante()->call('santeSuivant')->call('conditionsSuivant')->assertSet('etape', 'don');
+    $tunnel = auxSante()->call('santeSuivant')->call('conditionsSuivant')->assertSet('etape', 'recap');
     $inscription = Inscription::sole();
 
     // Retour sans rien changer : réponses pré-remplies, pas de nouveau document.
@@ -246,7 +246,7 @@ test('revenir aux documents reprend les réponses ; les modifier archive l\'anci
 });
 
 test('un adulte payé est validé avec dossard, sans questionnaire de santé', function () {
-    auxDocuments()->remplirDocuments()->call('donPasser')->call('payer')->assertHasNoErrors();
+    auxDocuments()->remplirDocuments()->call('payer')->assertHasNoErrors();
 
     app(EnregistrerPaiement::class)->reussi(Paiement::sole()->reference, (float) Paiement::sole()->montant);
 
@@ -261,7 +261,7 @@ test('un adulte payé est validé avec dossard, sans questionnaire de santé', f
 });
 
 test('un mineur payé avec tous ses documents est validé avec dossard', function () {
-    auxSante()->call('santeSuivant')->call('conditionsSuivant')->call('donPasser')->call('payer')->assertHasNoErrors();
+    auxSante()->call('santeSuivant')->call('conditionsSuivant')->call('payer')->assertHasNoErrors();
 
     app(EnregistrerPaiement::class)->reussi(Paiement::sole()->reference, (float) Paiement::sole()->montant);
 

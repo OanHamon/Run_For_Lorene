@@ -24,12 +24,7 @@
             <fieldset @disabled(! $peutModifier) class="space-y-4">
                 <legend class="mb-4 font-display text-vert">Option</legend>
                 <x-admin.champ name="libelle" label="Libellé" :value="$option->libelle" required maxlength="100" />
-                <x-admin.champ name="prix" label="Prix (€)" type="number" step="0.01" min="0" :value="$option->prix" required aide="Ajouté au prix de l'épreuve. 0 : offert avec l'inscription." />
-                <label class="flex items-start gap-3 text-sm text-vert-sombre">
-                    <input type="hidden" name="incluse_par_defaut" value="0">
-                    <input type="checkbox" name="incluse_par_defaut" value="1" @checked(old('incluse_par_defaut', $option->incluse_par_defaut)) class="mt-0.5 h-4 w-4 rounded border-bordure text-vert focus:ring-vert">
-                    <span>Incluse par défaut : cochée dans l'inscription, on peut la retirer. Le prix des épreuves s'affiche alors « t-shirt inclus ».</span>
-                </label>
+                <x-admin.champ name="prix" label="Prix (€)" type="number" step="0.01" min="0" :value="$option->prix" required aide="Ajouté au prix de l'épreuve si la personne prend l'option. 0 : offert avec l'inscription." />
 
                 <div>
                     <p class="rfl-label">Visuel</p>
