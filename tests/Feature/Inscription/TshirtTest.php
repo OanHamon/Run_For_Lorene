@@ -106,6 +106,32 @@ test('« Je ne veux pas de t-shirt » : pas de taille demandée, l\'inscription 
         ->and(InscriptionDeclinaison::count())->toBe(0);
 });
 
+test('le refus du t-shirt est gardé quand on revient sur la page depuis le récapitulatif', function () {
+    $this->actingAs($this->parent);
+
+    $tunnel = jusquAuTshirt(Volt::test('inscription.tunnel'), 'moi', 'Sam', '1985-06-01', $this->marche->id_course)
+        ->call('refuserTshirt', true)
+        ->call('tshirtSuivant')
+        ->assertSet('etape', 'recap');
+
+    $id = $tunnel->get('inscriptionId');
+    $tunnel->call('modifier', $id, 'tshirt')
+        ->assertSet('etape', 'tshirt')
+        ->assertSet('tshirtPris', false);
+
+    // Il change d'avis : le t-shirt est repris, et proposé à nouveau la fois suivante.
+    $tunnel->call('refuserTshirt', false)
+        ->call('choisirTaille', ($this->taille)('M')->id_declinaison)
+        ->call('tshirtSuivant')
+        ->call('modifier', $id, 'tshirt')
+        ->assertSet('tshirtPris', true)
+        ->assertSet('tshirtTaille', ($this->taille)('M')->id_declinaison);
+
+    // Une autre personne ajoutée ensuite : le t-shirt lui est proposé par défaut.
+    jusquAuTshirt($tunnel->call('ajouterParticipant'), 'nouveau', 'Lou', '2015-02-10', $this->marche->id_course)
+        ->assertSet('tshirtPris', true);
+});
+
 test('modifier le t-shirt depuis le récapitulatif', function () {
     $this->actingAs($this->parent);
 

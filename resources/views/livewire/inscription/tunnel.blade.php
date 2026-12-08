@@ -689,13 +689,16 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
         $this->chargerTshirt($inscription);
     }
 
-    /** Choix de t-shirt déjà fait, sinon proposé par défaut (la case « Je ne veux pas de t-shirt » le retire). */
+    /**
+     * Choix de t-shirt déjà fait, sinon proposé par défaut. Le refus (« Je ne veux pas de t-shirt »)
+     * n'a pas de ligne en base : il est retenu en session, pour ne pas recocher le t-shirt au retour.
+     */
     private function chargerTshirt(Inscription $inscription): void
     {
         $option = $this->tshirt;
         $choix = $option ? $inscription->declinaisons()->whereIn('id_declinaison', $option->declinaisons->pluck('id_declinaison'))->first() : null;
 
-        $this->tshirtPris = $option !== null;
+        $this->tshirtPris = $option !== null && ($choix !== null || ! $this->tshirtRefuse($inscription->id_inscription));
         $this->tshirtTaille = $choix?->id_declinaison;
     }
 
@@ -1222,6 +1225,17 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
     // Étape T-shirt : proposé par défaut (payant), taille, aperçu, case « Je ne veux pas de t-shirt »
     // ------------------------------------------------------------------
 
+    private function tshirtRefuse(int $idInscription): bool
+    {
+        return in_array($idInscription, session('tunnel.sans_tshirt', []), true);
+    }
+
+    private function retenirRefusTshirt(int $idInscription, bool $refuse): void
+    {
+        $refus = array_values(array_diff(session('tunnel.sans_tshirt', []), [$idInscription]));
+        session(['tunnel.sans_tshirt' => $refuse ? [...$refus, $idInscription] : $refus]);
+    }
+
     /** Case « Je ne veux pas de t-shirt ». */
     public function refuserTshirt(bool $refuse): void
     {
@@ -1280,6 +1294,8 @@ new #[Layout('components.tunnel-shell', ['title' => 'Inscription · Run For Lor�
         if (! $taille) {
             $this->tshirtTaille = null;
         }
+
+        $this->retenirRefusTshirt($inscription->id_inscription, $taille === null);
 
         unset($this->brouillons, $this->panier, $this->totalPanier, $this->alertesPanier);
         $this->aller($this->etapeApresOptions());
